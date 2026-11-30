@@ -79,7 +79,10 @@ class ReservationGatewayTests {
                         .baseUrl(providers.settings().get("CATEDRA_BASE_URL"))
                         .clientConnector(new ReactorClientHttpConnector(transport))
                         .build();
-        return new WebClientAppointmentHoldAdapter(client, access, timeout);
+        var occupancies = new com.prog2.appointment.availability.infrastructure.client.adapter.WebClientAppointmentOccupanciesAdapter(
+                new com.prog2.appointment.availability.infrastructure.client.AvailabilityHttpClient(client, timeout.multipliedBy(2),
+                        com.prog2.appointment.availability.domain.enums.AvailabilityFailure.OCCUPANCIES_UNAVAILABLE), access);
+        return new WebClientAppointmentHoldAdapter(client, access, timeout, occupancies::get);
     }
 
     @AfterEach

@@ -113,6 +113,10 @@ class ReservationPhoneIntegrationTests {
             }
         }
         PROVIDERS.settings().forEach((key, value) -> registry.add(key, () -> value));
+        registry.add("KAFKA_BOOTSTRAP_SERVERS", KAFKA::getBootstrapServers);
+        registry.add("KAFKA_CONSUMER_GROUP", () -> ReservationTestSupport.CONSUMER);
+        registry.add("RESERVATION_KAFKA_ACTIONS_TOPIC", () -> ReservationTestSupport.TOPIC);
+        registry.add("RESERVATION_KAFKA_PHONE_TOPIC", () -> ReservationTestSupport.PHONE_TOPIC);
         registry.add("DB_HOST", MYSQL::getHost);
         registry.add("DB_PORT", MYSQL::getFirstMappedPort);
         registry.add("DB_NAME", MYSQL::getDatabaseName);
@@ -920,92 +924,21 @@ class ReservationPhoneIntegrationTests {
     }
 
     @Test
-    void producerReusesTheAssignedDestinationAndClosesItWhenTheAssignmentChanges()
-            throws Exception {
+    void producerKeepsTheAssignedDestinationAndDoesNotCreateUnknownTopics() throws Exception {
         UUID id = waiting();
         UUID request = UUID.randomUUID();
         phone(id, request, "1234567");
         var persisted = repository.findPhone(request).orElseThrow();
-        String secondTopic = "phone-destination-change";
+        var producer = new KafkaPhoneSubmissionAdapter(null,
+                new ReservationKafkaChannel.PhoneDestination(KAFKA.getBootstrapServers(),
+                        "missing-phone-topic", ReservationTestSupport.GROUP),
+                json, Clock.fixed(persisted.event().occurredAt(), ZoneOffset.UTC), Duration.ofSeconds(2));
+        assertThatThrownBy(() -> producer.publish(persisted)).isInstanceOf(ReservationGatewayException.class);
         try (var admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {
-            admin.createTopics(List.of(new NewTopic(secondTopic, 1, (short) 1)))
-                    .all()
-                    .get(5, TimeUnit.SECONDS);
+            assertThat(admin.listTopics().names().get(5, TimeUnit.SECONDS))
+                    .contains(ReservationTestSupport.TOPIC, ReservationTestSupport.PHONE_TOPIC)
+                    .doesNotContain("missing-phone-topic");
         }
-        var assigned = org.mockito.Mockito.mock(ReservationKafkaChannel.class);
-        org.mockito.Mockito.when(assigned.phoneDestination())
-                .thenReturn(
-                        new ReservationKafkaChannel.PhoneDestination(
-                                KAFKA.getBootstrapServers(),
-                                ReservationTestSupport.PHONE_TOPIC,
-                                ReservationTestSupport.GROUP));
-        var producer =
-                new KafkaPhoneSubmissionAdapter(
-                        assigned,
-                        json,
-                        Clock.fixed(persisted.event().occurredAt(), ZoneOffset.UTC),
-                        Duration.ofSeconds(2));
-        try (producer) {
-            org.mockito.Mockito.when(assigned.phoneDestination())
-                    .thenReturn(
-                            new ReservationKafkaChannel.PhoneDestination(
-                                    KAFKA.getBootstrapServers(),
-                                    "missing-phone-topic",
-                                    ReservationTestSupport.GROUP));
-            assertThatThrownBy(() -> producer.publish(persisted))
-                    .isInstanceOf(ReservationGatewayException.class);
-            try (var admin =
-                    Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {
-                assertThat(admin.listTopics().names().get(5, TimeUnit.SECONDS))
-                        .isNotEmpty()
-                        .contains(
-                                ReservationTestSupport.TOPIC,
-                                ReservationTestSupport.PHONE_TOPIC,
-                                secondTopic)
-                        .doesNotContain("missing-phone-topic");
-            }
-            org.mockito.Mockito.when(assigned.phoneDestination())
-                    .thenReturn(
-                            new ReservationKafkaChannel.PhoneDestination(
-                                    KAFKA.getBootstrapServers(),
-                                    ReservationTestSupport.PHONE_TOPIC,
-                                    ReservationTestSupport.GROUP));
-            producer.publish(persisted);
-            org.mockito.Mockito.when(assigned.phoneDestination())
-                    .thenReturn(
-                            new ReservationKafkaChannel.PhoneDestination(
-                                    KAFKA.getBootstrapServers(),
-                                    secondTopic,
-                                    ReservationTestSupport.GROUP));
-            producer.publish(persisted);
-        }
-        assertThatThrownBy(() -> producer.publish(persisted))
-                .isInstanceOf(ReservationGatewayException.class);
-        var first = records(request).getFirst().value();
-        try (var observer =
-                new KafkaConsumer<String, String>(
-                        Map.of(
-                                "bootstrap.servers",
-                                KAFKA.getBootstrapServers(),
-                                "group.id",
-                                "changed-observer",
-                                "enable.auto.commit",
-                                false),
-                        new StringDeserializer(),
-                        new StringDeserializer())) {
-            var partition = new TopicPartition(secondTopic, 0);
-            observer.assign(List.of(partition));
-            observer.seekToBeginning(List.of(partition));
-            var received = new AtomicReference<String>();
-            await().atMost(Duration.ofSeconds(5))
-                    .untilAsserted(
-                            () -> {
-                                observer.poll(Duration.ofMillis(100))
-                                        .forEach(message -> received.set(message.value()));
-                                assertThat(received.get()).isEqualTo(first);
-                            });
-        }
-        // Este ensayo del adaptador no atribuye un ACK a la aplicación ni confirma la reserva.
         phase(id, ReservationPhase.PHONE_QUEUED);
     }
 

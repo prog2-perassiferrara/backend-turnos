@@ -16,7 +16,10 @@ import com.prog2.appointment.reservation.domain.model.ReservationSelection;
 import com.prog2.appointment.reservation.domain.model.ReservationProcess;
 import com.prog2.appointment.reservation.domain.ports.out.AppointmentHoldGateway;
 import com.prog2.appointment.reservation.infrastructure.client.dto.HoldResponse;
-import com.prog2.appointment.reservation.infrastructure.client.dto.HoldOccupanciesResponse;
+import com.prog2.appointment.availability.domain.ports.in.GetAppointmentOccupanciesUseCase;
+import com.prog2.appointment.availability.domain.exception.AvailabilityGatewayException;
+import com.prog2.appointment.availability.domain.enums.OccupancyStatus;
+import com.prog2.appointment.availability.domain.model.AppointmentOccupancy;
 import reactor.core.publisher.Mono;
 
 /**
@@ -27,6 +30,7 @@ public final class WebClientAppointmentHoldAdapter implements AppointmentHoldGat
     private final WebClient client;
     private final TechnicalAccessUseCase access;
     private final Duration timeout;
+    private final GetAppointmentOccupanciesUseCase occupancies;
 
     @Override
     public HoldDetails create(ReservationProcess process) {
@@ -75,85 +79,18 @@ public final class WebClientAppointmentHoldAdapter implements AppointmentHoldGat
 
     @Override
     public Optional<HoldOccupancy> findOccupancy(ReservationSelection selection) {
-        String token = accessToken();
         try {
-            var response =
-                    client.get()
-                            .uri(
-                                    builder ->
-                                            builder.path("/api/appointment-occupancies")
-                                                    .queryParam(
-                                                            "professionalId",
-                                                            selection.professionalId())
-                                                    .queryParam("from", selection.date())
-                                                    .queryParam("to", selection.date())
-                                                    .build())
-                            .headers(headers -> headers.setBearerAuth(token))
-                            .accept(MediaType.APPLICATION_JSON)
-                            .exchangeToMono(
-                                    result -> {
-                                        if (result.statusCode().value() == 200) {
-                                            return result.bodyToMono(HoldOccupanciesResponse.class);
-                                        }
-                                        if (result.statusCode().value() == 401) {
-                                            access.rejectAccess(token);
-                                        }
-                                        return result.releaseBody()
-                                                .then(
-                                                        Mono.error(
-                                                                failure(
-                                                                        ReservationFailure
-                                                                                .OCCUPANCIES_UNAVAILABLE,
-                                                                        false,
-                                                                        false)));
-                                    })
-                            .block(timeout.multipliedBy(2));
-            return selectedOccupancy(response, selection);
-        } catch (ReservationGatewayException unavailable) {
-            throw unavailable;
-        } catch (RuntimeException _) {
+            return occupancies.get(selection.professionalId(), selection.date()).stream()
+                    .filter(position -> position.startTime().equals(selection.startTime()))
+                    .max(java.util.Comparator.comparing((AppointmentOccupancy position) ->
+                                    position.status() == OccupancyStatus.CONFIRMED)
+                            .thenComparing(AppointmentOccupancy::expiresAt,
+                                    java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())))
+                    .map(position -> new HoldOccupancy(position.status() == OccupancyStatus.CONFIRMED,
+                            position.expiresAt()));
+        } catch (AvailabilityGatewayException _) {
             throw failure(ReservationFailure.OCCUPANCIES_UNAVAILABLE, false, false);
         }
-    }
-
-    private static Optional<HoldOccupancy> selectedOccupancy(
-            HoldOccupanciesResponse response, ReservationSelection selection) {
-        if (response == null
-                || response.professionalId() == null
-                || response.professionalId() != selection.professionalId()
-                || !selection.date().equals(response.from())
-                || !selection.date().equals(response.to())
-                || response.occupancies() == null) {
-            throw new IllegalArgumentException();
-        }
-        HoldOccupancy selected = null;
-        for (var value : response.occupancies()) {
-            var occupied = occupation(value, selection);
-            if (value.startTime().equals(selection.startTime())
-                    && (selected == null
-                            || occupied.confirmed()
-                            || !selected.confirmed()
-                                    && occupied.expiresAt().isAfter(selected.expiresAt()))) {
-                selected = occupied;
-            }
-        }
-        return Optional.ofNullable(selected);
-    }
-
-    private static HoldOccupancy occupation(
-            HoldOccupanciesResponse.Occupancy value, ReservationSelection selection) {
-        if (value == null
-                || !selection.date().equals(value.date())
-                || value.startTime() == null
-                || value.startTime().getNano() != 0) {
-            throw new IllegalArgumentException();
-        }
-        return switch (value.status() == null ? "" : value.status()) {
-            case "HELD" ->
-                    new HoldOccupancy(false, java.util.Objects.requireNonNull(value.expiresAt()));
-            case "CONFIRMED" -> new HoldOccupancy(true, value.expiresAt());
-            default -> throw new IllegalArgumentException();
-        };
     }
 
     private String accessToken() {

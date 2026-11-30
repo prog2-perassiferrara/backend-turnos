@@ -50,19 +50,23 @@ cuenta registrada manualmente, cuya sesión de cátedra administra Catálogo.
 | `CATALOG_BASE_URL` | URL de Catálogo para Java local, por defecto `http://localhost:8080`. Compose fija `http://catalog:8080`. |
 | `CATEDRA_BASE_URL` | URL REST central suministrada por cátedra, sin usuario/contraseña en la URL. |
 | `CATEDRA_GROUP_ID` | Identificador normalizado de la integración esperada; no es un paciente. |
+| `KAFKA_BOOTSTRAP_SERVERS` | Brokers indicados en `kafkaBootstrapServers` de la asignación. |
+| `KAFKA_CONSUMER_GROUP` | Grupo indicado en `kafkaConsumerGroupId`. |
+| `RESERVATION_KAFKA_ACTIONS_TOPIC` | Topic indicado en `kafkaAppointmentActionsTopic`. |
+| `RESERVATION_KAFKA_PHONE_TOPIC` | Topic indicado en `kafkaAppointmentPhoneTopic`. |
 | `JWT_PRIVATE_KEY_PATH` | Archivo externo PKCS#8 de privada RSA, al menos 2048 bits. En Compose es la ruta del host que se monta dentro del contenedor. |
 | `CORS_ALLOWED_ORIGINS` | Opcional, orígenes web HTTP(S) separados por comas. Vacío por defecto; no admite comodines. Android nativo y llamadas entre backends no requieren un origen web. |
 | `API_DOCS_ENABLED` | Opcional, `false` por defecto. Habilita OpenAPI y Swagger UI solo para lectura anónima; no amplía el acceso a las APIs de negocio ni cambia la autenticación JWT. |
 | `TECHNICAL_INTEGRATION_HTTP_TIMEOUT` | Opcional, conexión/lectura de los clientes de integración con Catálogo y cátedra, `5s`; total por llamada de `10s`. No afecta los presupuestos propios de disponibilidad o reservas. |
 | `AVAILABILITY_TIME_ZONE` | Opcional, zona de atención; por defecto `America/Argentina/Buenos_Aires`, independiente de la del dispositivo/contenedor. |
-| `AVAILABILITY_HTTP_TIMEOUT` | Opcional, conexión/lectura de las consultas de disponibilidad, por defecto `5s`; total por proveedor de `10s` con ese valor. |
-| `RESERVATION_HTTP_TIMEOUT` | Opcional, conexión/lectura de los POST y las consultas de ocupaciones/reservas, `5s`; total por llamada de `10s`. Sin replay del transporte. |
+| `AVAILABILITY_HTTP_TIMEOUT` | Opcional, conexión/lectura para agenda y ocupaciones, incluida la consulta ante un hold incierto. Por defecto `5s`; total por proveedor de `10s`. |
+| `RESERVATION_HTTP_TIMEOUT` | Opcional, conexión/lectura de los POST y la consulta de reservas, `5s`; total por llamada de hasta `10s`. Sin replay del transporte. |
 | `RESERVATION_METADATA_TIMEOUT` | Opcional, espera de metadata Kafka, `5s`. |
-| `RESERVATION_ATTEMPTS` | Opcional, presupuesto de preparación/recepción, `3` intentos en total; admite 1 a 10. También limita creaciones tras consulta de ocupaciones libre; no reintenta confirmaciones. |
+| `RESERVATION_ATTEMPTS` | Opcional, presupuesto de recepción Kafka y de publicación por ciclo, `3` intentos en total; admite 1 a 10. La creación de un hold permite como máximo un POST adicional tras verificar que el horario no está ocupado. |
 | `RESERVATION_RETRY_DELAY` | Opcional, pausa entre intentos Kafka y ciclos de recuperación, `5s`. |
 | `RESERVATION_PHONE_PUBLISH_TIMEOUT` | Opcional, metadata más bloqueo de envío, y espera de ACK: `5s` por presupuesto, hasta `10s` en total. |
 | `RESERVATION_RESULT_VERIFICATION_DELAY` | Opcional, espera desde el ACK sin resultado antes de la revisión automática por REST, `30s`. |
-| `RESERVATION_PREPARATION_COOLDOWN` | Opcional, espera mínima tras agotar preparación, `30s`; el ciclo de recuperación solicita automáticamente otra preparación, respetando esta pausa. |
+| `RESERVATION_PREPARATION_COOLDOWN` | Opcional, demora inicial de revisión de procesos y pausa tras agotar un ciclo de publicación de teléfono, `30s`. |
 
 Los puertos por defecto difieren de Catálogo (8080/3306) para ejecutar ambos juntos.
 Si están ocupados, cambiarlos en `.env`. Los contenedores de Turnos utilizan su propia
@@ -70,7 +74,8 @@ base, red y volumen; no comparten almacenamiento con Catálogo.
 
 `.env`, archivos PEM/key y `secrets/` están ignorados y excluidos del contexto Docker.
 No guardar claves dentro del repositorio. Turnos no recibe la contraseña de login
-central: usa la sesión del proveedor protegido. Compose interpola `.env`; Spring
+central: obtiene el JWT técnico de Catálogo mediante un endpoint protegido. Las
+variables de Kafka identifican los destinos asignados. Compose interpola `.env`; Spring
 Boot no lo carga automáticamente.
 
 ## Preparar claves y conectividad

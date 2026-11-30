@@ -19,7 +19,14 @@ import com.prog2.appointment.reservation.domain.ports.out.CentralAppointmentGate
 import com.prog2.appointment.reservation.domain.ports.out.PhonePublicationGateway;
 import com.prog2.appointment.reservation.infrastructure.messaging.KafkaPhoneSubmissionAdapter;
 import com.prog2.appointment.reservation.infrastructure.client.adapter.WebClientCentralAppointmentAdapter;
-import java.util.concurrent.Executors;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.kafka.autoconfigure.DefaultKafkaProducerFactoryCustomizer;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.ProducerListener;
+import java.util.Map;
+import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
+import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.util.backoff.FixedBackOff;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
@@ -29,6 +36,7 @@ import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
 import com.prog2.appointment.infrastructure.config.AvailabilityProperties;
 import com.prog2.appointment.infrastructure.config.ReservationProperties;
+import com.prog2.appointment.availability.domain.ports.in.GetAppointmentOccupanciesUseCase;
 import com.prog2.appointment.infrastructure.config.TechnicalAccessProperties;
 import com.prog2.appointment.integration.domain.ports.in.TechnicalAccessUseCase;
 import com.prog2.appointment.reservation.application.usecases.StartReservationUseCaseImpl;
@@ -76,9 +84,9 @@ public class ReservationConfiguration {
     AppointmentHoldGateway appointmentHoldGateway(
             TechnicalAccessProperties access,
             TechnicalAccessUseCase session,
-            ReservationProperties properties) {
+            ReservationProperties properties, GetAppointmentOccupanciesUseCase occupancies) {
         return new WebClientAppointmentHoldAdapter(centralClient(access, properties),
-                session, properties.httpTimeout());
+                session, properties.httpTimeout(), occupancies);
     }
 
     @Bean
@@ -88,22 +96,29 @@ public class ReservationConfiguration {
     }
 
     @Bean
+    ReservationKafkaChannel.PhoneDestination phoneDestination(TechnicalAccessProperties access,
+            @Value("${spring.kafka.bootstrap-servers}") String servers,
+            @Value("${RESERVATION_KAFKA_PHONE_TOPIC}") String phones) {
+        return new ReservationKafkaChannel.PhoneDestination(servers, phones, access.expectedGroup());
+    }
+
+    @Bean
     ReservationKafkaChannel reservationKafkaChannel(
-            TechnicalAccessUseCase session,
-            ReceiveReservationActionUseCase receive,
-            ReservationActionParser parser,
-            ReservationProperties properties) {
-        return new ReservationKafkaChannel(
-                session,
-                receive,
-                parser,
-                properties,
-                Executors.newSingleThreadExecutor(
-                        task -> {
-                            var thread = new Thread(task, "reservation-messaging-preparation");
-                            thread.setDaemon(true);
-                            return thread;
-                        }));
+            KafkaListenerEndpointRegistry registry, ReceiveReservationActionUseCase receive,
+            ReservationActionParser parser, ReservationProperties properties,
+            ReservationKafkaChannel.PhoneDestination phones,
+            @Value("${RESERVATION_KAFKA_ACTIONS_TOPIC}") String actions) {
+        return new ReservationKafkaChannel(registry, receive, parser, properties, phones, actions);
+    }
+
+    @Bean
+    DefaultErrorHandler reservationKafkaErrorHandler(KafkaListenerEndpointRegistry registry, ReservationProperties properties) {
+        var handler = new DefaultErrorHandler(
+                (message, failure) -> registry.getListenerContainer(ReservationKafkaChannel.ID).stop(() -> {}),
+                new FixedBackOff(properties.retryDelay().toMillis(), properties.attempts() - 1L));
+        handler.setAckAfterHandle(false);
+        handler.setCommitRecovered(false);
+        return handler;
     }
 
     @Bean
@@ -126,8 +141,7 @@ public class ReservationConfiguration {
             ReservationKafkaChannel messaging,
             ReservationExecutionGuard guard,
             Clock clock,
-            AvailabilityProperties properties,
-            ReservationProperties reservationProperties) {
+            AvailabilityProperties properties) {
         return new StartReservationUseCaseImpl(
                 patients,
                 slots,
@@ -135,8 +149,7 @@ public class ReservationConfiguration {
                 repository,
                 messaging,
                 guard,
-                clock.withZone(properties.timeZone()),
-                reservationProperties.attempts());
+                clock.withZone(properties.timeZone()));
     }
 
     @Bean
@@ -149,12 +162,25 @@ public class ReservationConfiguration {
 
     @Bean
     KafkaPhoneSubmissionAdapter phonePublicationGateway(
-            ReservationKafkaChannel channel,
-            JsonMapper json,
-            Clock clock,
-            ReservationProperties properties) {
-        return new KafkaPhoneSubmissionAdapter(
-                channel, json, clock, properties.phonePublishTimeout());
+            KafkaTemplate<Object, Object> template, ReservationKafkaChannel.PhoneDestination phones,
+            JsonMapper json, Clock clock, ReservationProperties properties) {
+        return new KafkaPhoneSubmissionAdapter(template, phones, json, clock, properties.phonePublishTimeout());
+    }
+
+    @Bean
+    DefaultKafkaProducerFactoryCustomizer reservationProducerTimeouts(ReservationProperties properties) {
+        long timeout = properties.phonePublishTimeout().toMillis();
+        return factory -> {
+            factory.updateConfigs(Map.of("max.block.ms", Math.max(1, timeout / 2),
+                    "request.timeout.ms", Math.toIntExact(timeout), "delivery.timeout.ms", Math.toIntExact(timeout)));
+            factory.setPhysicalCloseTimeout(0);
+        };
+    }
+
+    /** El listener por defecto puede exponer la clave y el teléfono en logs de errores. */
+    @Bean
+    ProducerListener<Object, Object> phoneProducerListener() {
+        return new ProducerListener<>() {};
     }
 
     @Bean

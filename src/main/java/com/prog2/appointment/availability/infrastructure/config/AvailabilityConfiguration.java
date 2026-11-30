@@ -22,6 +22,7 @@ import com.prog2.appointment.infrastructure.config.AvailabilityProperties;
 import com.prog2.appointment.infrastructure.config.TechnicalAccessProperties;
 import com.prog2.appointment.infrastructure.security.jwt.ServiceTokenIssuer;
 import com.prog2.appointment.integration.domain.ports.in.TechnicalAccessUseCase;
+import com.prog2.appointment.availability.domain.ports.in.GetAppointmentOccupanciesUseCase;
 
 /** Cableado del slice; crea los colaboradores y transportes sin cabecera bearer global ni recuperación duplicada. */
 @Configuration(proxyBeanMethods = false)
@@ -43,6 +44,11 @@ public class AvailabilityConfiguration {
             AvailabilityProperties availability, TechnicalAccessUseCase access) {
         return new WebClientAppointmentOccupanciesAdapter(httpClient(properties.centralBaseUrl(), availability.httpTimeout(),
                 AvailabilityFailure.OCCUPANCIES_UNAVAILABLE), access);
+    }
+
+    @Bean
+    GetAppointmentOccupanciesUseCase getAppointmentOccupanciesUseCase(AppointmentOccupanciesGateway gateway) {
+        return gateway::get;
     }
 
     @Bean
