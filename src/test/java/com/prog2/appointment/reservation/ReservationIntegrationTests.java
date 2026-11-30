@@ -2,18 +2,10 @@ package com.prog2.appointment.reservation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import com.prog2.appointment.infrastructure.config.ReservationProperties;
-import com.prog2.appointment.integration.TestIntegrationSupport.TestClock;
-import com.prog2.appointment.integration.application.usecases.TechnicalAccessUseCaseImpl;
-import com.prog2.appointment.integration.domain.enums.AccessFailure;
-import com.prog2.appointment.integration.domain.exception.IntegrationGatewayException;
-import com.prog2.appointment.integration.domain.model.IntegrationConfiguration;
-import com.prog2.appointment.integration.domain.model.TechnicalToken;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
-import com.prog2.appointment.reservation.domain.exception.ReservationGatewayException;
 import com.prog2.appointment.reservation.domain.enums.ReservationPhase;
 import com.prog2.appointment.reservation.domain.model.ReservationPatient;
 import com.prog2.appointment.reservation.domain.model.ReservationProcess;

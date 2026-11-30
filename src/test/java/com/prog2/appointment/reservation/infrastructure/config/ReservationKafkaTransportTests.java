@@ -1,5 +1,6 @@
 package com.prog2.appointment.reservation.infrastructure.config;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -95,12 +96,10 @@ class ReservationKafkaTransportTests {
         channel.requestPreparation();
 
         var partition = new TopicPartition(ACTIONS, 0);
-        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-        while (System.nanoTime() < deadline) {
+        await().pollInterval(Duration.ofMillis(50)).atMost(Duration.ofSeconds(10)).until(() -> {
             var assigned = container.getAssignedPartitions();
-            if (assigned != null && assigned.contains(partition)) break;
-            Thread.sleep(50);
-        }
+            return assigned != null && assigned.contains(partition);
+        });
         channel.requireReady();
 
         var configuration = Map.<String, Object>of("bootstrap.servers", servers);
@@ -112,15 +111,12 @@ class ReservationKafkaTransportTests {
                      "reservationProcessId":"proc-1","holdId":"hold-1","groupId":"reservations-test",
                      "requiredField":"PHONE_NUMBER","expiresAt":"%s","occurredAt":"%s"}
                     """.formatted(occurredAt.plusSeconds(60), occurredAt))).get(10, TimeUnit.SECONDS);
-            boolean acknowledged = false;
-            deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
-            while (!acknowledged && System.nanoTime() < deadline) {
+            await().pollInterval(Duration.ofMillis(50)).atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
                 var offsets = admin.listConsumerGroupOffsets(CONSUMER_GROUP).partitionsToOffsetAndMetadata()
                         .get(5, TimeUnit.SECONDS);
-                acknowledged = offsets.containsKey(partition) && offsets.get(partition).offset() == 1;
-                if (!acknowledged) Thread.sleep(50);
-            }
-            assertTrue(acknowledged, "El consumidor debe confirmar la acción recibida");
+                assertTrue(offsets.containsKey(partition) && offsets.get(partition).offset() == 1,
+                        "El consumidor debe confirmar la acción recibida");
+            });
             verify(receive).receive(any());
         }
     }
@@ -141,9 +137,9 @@ class ReservationKafkaTransportTests {
             consumer.seekToBeginning(List.of(partition));
             var records = consumer.poll(TIMEOUT);
             assertFalse(records.isEmpty());
-            var record = records.iterator().next();
-            assertEquals("proc-1", record.key());
-            assertEquals(phone.id().toString(), JsonMapper.builder().build().readTree(record.value())
+            var receivedRecord = records.iterator().next();
+            assertEquals("proc-1", receivedRecord.key());
+            assertEquals(phone.id().toString(), JsonMapper.builder().build().readTree(receivedRecord.value())
                     .get("eventId").asText());
 
             var missingDestination = new ReservationKafkaChannel.PhoneDestination(
