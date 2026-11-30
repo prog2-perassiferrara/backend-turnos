@@ -195,7 +195,7 @@ class ReservationRecoveryIntegrationTests {
         var ready = org.mockito.Mockito.mock(ReservationMessagingReadiness.class);
         var continuation = new com.prog2.appointment.reservation.application.usecases.StartReservationUseCaseImpl(
                 org.mockito.Mockito.mock(ReservationPatientGateway.class), org.mockito.Mockito.mock(ReservableSlotGateway.class),
-                holds, repository, ready, guard, clock, 3);
+                holds, repository, ready, guard, clock);
         var restarted = new com.prog2.appointment.reservation.application.usecases.RecoverReservationProcessesUseCaseImpl(
                 repository, org.mockito.Mockito.mock(CentralAppointmentGateway.class), continuation, guard,
                 cancel, clock, new ReservationRecoveryPolicy(RETRY, COOLDOWN, COOLDOWN));

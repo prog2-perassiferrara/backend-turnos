@@ -106,6 +106,8 @@ Las pruebas SQL/HTTP/Kafka y de concurrencia se concretaron en `ReservationInteg
 
 ## Cierre
 
+**Verificación local (2026-11-29).** `mvn -o -B verify` completó 683 pruebas, sin fallos ni omisiones. Incluye el límite de dos POST de creación, verificación de ocupaciones, concurrencia, confirmación inicial, envío de teléfono y recuperación con proveedores locales. Compose validó con las variables de conexión de prueba.
+
 | CA | Estado | Tarea y evidencia |
 | --- | --- | --- |
 | CA-01 | Verificado localmente | T-01/T-02/T-06/T-07; E-02/E-03/E-07: perfil, autorización, identidad y clave ajena. |

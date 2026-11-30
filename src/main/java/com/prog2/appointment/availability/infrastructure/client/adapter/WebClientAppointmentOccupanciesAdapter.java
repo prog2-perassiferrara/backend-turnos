@@ -57,8 +57,12 @@ public final class WebClientAppointmentOccupanciesAdapter implements Appointment
             if (!date.equals(position.date())) {
                 throw new IllegalArgumentException("Inconsistent occupancy date");
             }
-            return new AppointmentOccupancy(position.date(), LocalTime.parse(position.startTime()),
-                    OccupancyStatus.valueOf(position.status()), position.expiresAt());
+            var time = LocalTime.parse(position.startTime());
+            var status = OccupancyStatus.valueOf(position.status());
+            if (time.getNano() != 0 || (status == OccupancyStatus.CONFIRMED && position.expiresAt() != null)) {
+                throw new IllegalArgumentException("Inconsistent occupancy details");
+            }
+            return new AppointmentOccupancy(position.date(), time, status, position.expiresAt());
         }).toList();
     }
 

@@ -73,8 +73,7 @@ class StartReservationTests {
                         guard,
                         Clock.fixed(
                                 ReservationProcessTests.NOW,
-                                ZoneId.of("America/Argentina/Buenos_Aires")),
-                        3);
+                                ZoneId.of("America/Argentina/Buenos_Aires")));
         request = new StartReservationRequest(UUID.randomUUID(), ReservationProcessTests.SLOT);
         when(patients.get(42)).thenReturn(new ReservationPatient(42, "Paciente", "Ficticio"));
         when(holds.create(any()))
@@ -192,8 +191,8 @@ class StartReservationTests {
                 .isEqualTo(ReservationPhase.FAILED);
         assertThat(start.start(42, request).replayed()).isTrue();
         assertThat(repository.findPending(42)).isEmpty();
-        verify(holds, times(3)).create(any());
-        verify(holds, times(3)).findOccupancy(request.selection());
+        verify(holds, times(2)).create(any());
+        verify(holds, times(2)).findOccupancy(request.selection());
         verify(holds, never()).confirm(any());
     }
 
@@ -347,7 +346,7 @@ class StartReservationTests {
         when(ticking.instant()).thenAnswer(_ -> now.get());
         start =
                 new StartReservationUseCaseImpl(
-                        patients, slots, holds, repository, messaging, guard, ticking, 3);
+                        patients, slots, holds, repository, messaging, guard, ticking);
         doThrow(
                         new ReservationGatewayException(
                                 ReservationFailure.HOLD_CREATION_UNCERTAIN, true, false))
@@ -443,8 +442,7 @@ class StartReservationTests {
                         guard,
                         Clock.fixed(
                                 Instant.parse("2027-01-01T00:00:00Z"),
-                                ZoneId.of("America/Argentina/Buenos_Aires")),
-                        3);
+                                ZoneId.of("America/Argentina/Buenos_Aires")));
         assertThat(later.start(42, request).process().phase()).isEqualTo(ReservationPhase.FAILED);
         verifyNoInteractions(patients, slots, holds);
     }
@@ -468,7 +466,7 @@ class StartReservationTests {
             throw new com.prog2.appointment.reservation.domain.exception.ReservationStorageException();
         }).when(storage).beginInitialConfirmation(any(), any());
         var operation = new StartReservationUseCaseImpl(patients, slots, holds, storage, messaging, guard,
-                Clock.fixed(ReservationProcessTests.NOW, ZoneId.of("America/Argentina/Buenos_Aires")), 3);
+                Clock.fixed(ReservationProcessTests.NOW, ZoneId.of("America/Argentina/Buenos_Aires")));
         assertThatThrownBy(() -> operation.start(42, request)).isInstanceOf(ReservationOperationException.class);
         verify(holds, times(1)).create(any());
         verify(holds, never()).confirm(any());

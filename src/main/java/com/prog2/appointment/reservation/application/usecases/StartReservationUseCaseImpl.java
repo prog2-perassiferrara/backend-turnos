@@ -3,6 +3,8 @@ package com.prog2.appointment.reservation.application.usecases;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
+import lombok.RequiredArgsConstructor;
 import com.prog2.appointment.reservation.application.service.ReservationExecutionGuard;
 import com.prog2.appointment.reservation.application.exception.ReservationOperationException;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
@@ -23,39 +25,15 @@ import com.prog2.appointment.reservation.domain.ports.out.ReservationProcessRepo
  * Una intención durable por acción; las repeticiones nunca ejecutan los POST de una ejecución
  * anterior.
  */
+@RequiredArgsConstructor
 public final class StartReservationUseCaseImpl implements StartReservationUseCase {
     private final ReservationPatientGateway patients;
     private final ReservableSlotGateway slots;
     private final AppointmentHoldGateway holds;
     private final ReservationProcessRepository repository;
     private final ReservationMessagingReadiness messaging;
-    private final Clock clock;
     private final ReservationExecutionGuard guard;
-    private final int holdAttempts;
-
-    // Los seis colaboradores y el reloj se inyectan explícitamente; agruparlos ocultaría dependencias.
-    @SuppressWarnings("java:S107")
-    public StartReservationUseCaseImpl(
-            ReservationPatientGateway patients,
-            ReservableSlotGateway slots,
-            AppointmentHoldGateway holds,
-            ReservationProcessRepository repository,
-            ReservationMessagingReadiness messaging,
-            ReservationExecutionGuard guard,
-            Clock clock,
-            int holdAttempts) {
-        this.patients = patients;
-        this.slots = slots;
-        this.holds = holds;
-        this.repository = repository;
-        this.messaging = messaging;
-        this.guard = guard;
-        this.clock = clock;
-        if (holdAttempts < 1 || holdAttempts > 10) {
-            throw new IllegalArgumentException("Invalid hold attempt budget");
-        }
-        this.holdAttempts = holdAttempts;
-    }
+    private final Clock clock;
 
     @Override
     public StartResult start(long ownerId, StartReservationRequest request) {
@@ -79,15 +57,12 @@ public final class StartReservationUseCaseImpl implements StartReservationUseCas
             throw error(ReservationFailure.PROFILE_NOT_RESERVABLE, null);
         }
 
-
         var professionalName = slots.verify(request.selection());
 
         messaging.requireReady();
 
-
         var begin = repository.begin(ReservationProcess.begin(request, patient, professionalName));
         var process = begin.process();
-
 
         if (!begin.created()) {
             if (!process.id().equals(request.requestId())) {
@@ -95,34 +70,23 @@ public final class StartReservationUseCaseImpl implements StartReservationUseCas
             }
             return replay(process, ownerId, request);
         }
-        return new StartResult(runGuarded(process.id(), true), false);
+        return new StartResult(guarded(process.id(), this::startKnownIntent), false);
     }
 
     @Override
     public ReservationProcess resumeKnownHold(UUID processId) {
-        return runGuarded(processId, false);
+        return guarded(processId, process -> confirmHold(process, true));
     }
 
     private ReservationProcess current(UUID id) {
         return repository.find(id).orElseThrow(ReservationStorageException::new);
     }
 
-    private ReservationProcess runGuarded(UUID id, boolean creating) {
+    private ReservationProcess guarded(UUID id, UnaryOperator<ReservationProcess> operation) {
         var acquired = guard.tryAcquire(id);
         if (acquired.isEmpty()) return current(id);
         try (var _ = acquired.orElseThrow()) {
-            // Otro ejecutor pudo avanzar entre insertar la intención y obtener este scope.
-            var process = current(id);
-            if (!creating && (process.phase() != ReservationPhase.HELD))
-                return process;
-            if (process.phase() == ReservationPhase.HELD
-                    && !clock.instant().isBefore(process.hold().expiresAt()))
-                return repository.update(id, value -> value.expireUnconfirmedHold(clock.instant()));
-            if (!creating) {
-                messaging.requestPreparation();
-                messaging.requireReady();
-            }
-            return execute(process);
+            return operation.apply(current(id));
         }
     }
 
@@ -134,123 +98,91 @@ public final class StartReservationUseCaseImpl implements StartReservationUseCas
         return new StartResult(process, true);
     }
 
-    private ReservationProcess execute(ReservationProcess process) {
+    private ReservationProcess startKnownIntent(ReservationProcess process) {
+        if (process.phase() != ReservationPhase.HOLD_PENDING) return process;
         try {
-            if (process.phase() == ReservationPhase.HOLD_PENDING && !isFuture(process.selection())) {
-                throw new ReservationGatewayException(
-                        ReservationFailure.INVALID_RESERVATION_SELECTION, false, true);
-            }
-
-
-            process = createHold(process);
-
-
-            if (process.phase() != ReservationPhase.HELD) {
-                return process;
-            }
-            var now = clock.instant();
-            
-            
-            if (!now.isBefore(process.hold().expiresAt()))
-                return repository.update(process.id(), value -> value.expireUnconfirmedHold(now));
-
-
-            var claimed = repository.beginInitialConfirmation(process.id(), now);
-
-            
-            if (claimed.isEmpty()) return current(process.id());
-            process = claimed.orElseThrow();
-            var beforeTransport = clock.instant();
-            if (!beforeTransport.isBefore(process.hold().expiresAt())) {
-                var ownClaim = process;
-                return repository.update(process.id(),
-                        value -> value.expireUnsentConfirmation(ownClaim, beforeTransport));
-            }
-
-
-            var accepted = holds.confirm(process);
-
-
-            return repository.update(
-                    process.id(), value -> value.acceptInitialConfirmation(accepted));
-
-                    
+            return confirmHold(createHold(process), false);
         } catch (ReservationGatewayException failure) {
-            var current =
-                    repository.update(
-                            process.id(), value -> value.recordFailure(failure, clock.instant()));
-            if (current.phase() == ReservationPhase.WAITING_FOR_PHONE
-                    || current.phase() == ReservationPhase.WAITING_FOR_REQUEST
-                    || current.phase() == ReservationPhase.CONFIRMED
-                    || current.phase() == ReservationPhase.CANCELLED) {
-                return current;
-            }
-            throw error(failure.failure(), current);
+            return recordFailure(process, failure);
         } catch (ReservationStorageException _) {
             throw error(ReservationFailure.STORAGE_UNAVAILABLE, process);
         }
     }
 
-    private ReservationProcess createHold(ReservationProcess process) {
-        for (int attempt = 1; attempt <= holdAttempts; attempt++) {
-            if (process.phase() != ReservationPhase.HOLD_PENDING) {
-                return process;
-            }
-            requireFutureCreation(process, attempt);
-            try {
-                var hold = holds.create(process);
-                return repository.update(process.id(), value -> value.acceptHold(hold));
-            } catch (ReservationGatewayException failure) {
-                if (!failure.attempted() || failure.definitive()) {
-                    if (attempt > 1) {
-                        throw abandon(process, failure.failure(), null);
-                    }
-                    throw failure;
-                }
-                process = retryUnknownCreation(process, failure, attempt);
-            }
+    private ReservationProcess confirmHold(ReservationProcess process, boolean recovering) {
+        if (process.phase() != ReservationPhase.HELD) return process;
+        var id = process.id();
+        var now = clock.instant();
+        if (!now.isBefore(process.hold().expiresAt())) {
+            return repository.update(id, value -> value.expireUnconfirmedHold(now));
         }
-        throw abandon(process, ReservationFailure.HOLD_CREATION_UNCERTAIN, null);
+        if (recovering) messaging.requireReady();
+        try {
+            var claim = repository.beginInitialConfirmation(id, clock.instant());
+            if (claim.isEmpty()) return current(id);
+            var claimed = claim.orElseThrow();
+            var beforeTransport = clock.instant();
+            if (!beforeTransport.isBefore(claimed.hold().expiresAt())) {
+                return repository.update(id, value -> value.expireUnsentConfirmation(claimed, beforeTransport));
+            }
+            var accepted = holds.confirm(claimed);
+            return repository.update(id, value -> value.acceptInitialConfirmation(accepted));
+        } catch (ReservationGatewayException failure) {
+            return recordFailure(process, failure);
+        } catch (ReservationStorageException _) {
+            throw error(ReservationFailure.STORAGE_UNAVAILABLE, process);
+        }
     }
 
-    /** Impide el POST fuera de horario; un reintento cierra la incertidumbre previa sin IDs. */
-    private void requireFutureCreation(ReservationProcess process, int attempt) {
-        if (isFuture(process.selection())) {
-            return;
+    private ReservationProcess recordFailure(ReservationProcess process, ReservationGatewayException failure) {
+        var current = repository.update(process.id(), value -> value.recordFailure(failure, clock.instant()));
+        return switch (current.phase()) {
+            case WAITING_FOR_PHONE, WAITING_FOR_REQUEST, CONFIRMED, CANCELLED -> current;
+            default -> throw error(failure.failure(), current);
+        };
+    }
+
+    private ReservationProcess createHold(ReservationProcess process) {
+        try {
+            return sendHold(process);
+        } catch (ReservationGatewayException failure) {
+            if (!uncertain(failure)) throw failure;
         }
-        if (attempt > 1) {
+        requireFreeAfterUncertainty(process);
+        if (!isFuture(process.selection())) {
             throw abandon(process, ReservationFailure.INVALID_RESERVATION_SELECTION, null);
         }
-        throw new ReservationGatewayException(
-                ReservationFailure.INVALID_RESERVATION_SELECTION, false, true);
-    }
-
-    private ReservationProcess retryUnknownCreation(
-            ReservationProcess process, ReservationGatewayException failure, int attempt) {
-        process =
-                repository.update(
-                        process.id(), value -> value.recordFailure(failure, clock.instant()));
         try {
-            var occupation = holds.findOccupancy(process.selection());
-            if (occupation.isPresent()) {
-                // Su expiresAt pertenece a la posición observada, no a un hold propio recuperado.
-                throw abandon(
-                        process,
-                        ReservationFailure.SLOT_NOT_AVAILABLE,
-                        occupation.get().expiresAt());
-            }
-            if (attempt >= holdAttempts) {
-                throw abandon(process, ReservationFailure.HOLD_CREATION_UNCERTAIN, null);
-            }
-            if (!isFuture(process.selection())) {
-                throw abandon(process, ReservationFailure.INVALID_RESERVATION_SELECTION, null);
-            }
             slots.verify(process.selection());
             messaging.requireReady();
-        } catch (ReservationGatewayException unavailable) {
-            throw abandon(process, unavailable.failure(), null);
+            return sendHold(process);
+        } catch (ReservationGatewayException failure) {
+            if (uncertain(failure)) requireFreeAfterUncertainty(process);
+            throw abandon(process, failure.failure(), null);
         }
-        return process;
+    }
+
+    private ReservationProcess sendHold(ReservationProcess process) {
+        if (!isFuture(process.selection())) {
+            throw new ReservationGatewayException(ReservationFailure.INVALID_RESERVATION_SELECTION, false, true);
+        }
+        var hold = holds.create(process);
+        return repository.update(process.id(), value -> value.acceptHold(hold));
+    }
+
+    private static boolean uncertain(ReservationGatewayException failure) {
+        return failure.attempted() && !failure.definitive();
+    }
+
+    private void requireFreeAfterUncertainty(ReservationProcess process) {
+        try {
+            holds.findOccupancy(process.selection()).ifPresent(occupied -> {
+                // Una ocupación observada no acredita que el hold sea nuestro.
+                throw abandon(process, ReservationFailure.SLOT_NOT_AVAILABLE, occupied.expiresAt());
+            });
+        } catch (ReservationGatewayException failure) {
+            throw abandon(process, failure.failure(), null);
+        }
     }
 
     private ReservationOperationException abandon(

@@ -189,7 +189,8 @@ espaciadas hasta evidencia central, sin nuevos teléfonos ni confirmaciones.
 
 Si se perdió la creación sin IDs, el intento puede archivarse localmente. Una nueva
 creación exige consultar ocupaciones: HELD obliga esperar su `expiresAt` y reconsultar,
-CONFIRMED bloquea, ausencia permite otro intento limitado sujeto a 409. No se asume
+CONFIRMED bloquea y la ausencia permite un único POST adicional sujeto a 409. La
+consulta reutiliza el cliente de ocupaciones de Disponibilidad. No se asume
 propiedad del hold observado ni se cuentan diez minutos desde el timeout.
 
 Cancelar exige propietario y reserva confirmada. Se persiste intención `PENDING`,
@@ -213,9 +214,12 @@ Health `UP` indica salud técnica. La adquisición inicial obtiene el JWT desde 
 y valida la configuración de cátedra, con hasta tres intentos ante fallos recuperables.
 Cada GET conserva sus límites de conexión, lectura y duración total (5 s, 5 s y 10 s por defecto).
 
+Spring Boot toma brokers, grupo y topics asignados del entorno. Turnos activa el
+`@KafkaListener` al arrancar y puede solicitar su activación desde el inicio de una
+reserva o la tarea de recuperación. `KafkaTemplate` publica los teléfonos del outbox.
+
 Si falta acceso por un fallo transitorio, vencimiento o 401 central, `getAccess` puede
-disparar un único intento en segundo plano, con al menos 5 s entre ciclos. También puede
-hacerlo la preparación Kafka que solicita el recuperador existente. El solicitante recibe
+disparar un único intento en segundo plano, con al menos 5 s entre ciclos. El solicitante recibe
 indisponibilidad mientras se adquiere el acceso, sin repetir su operación. Un 401 central
 invalida solo el JWT usado y se descarta ese mismo token si Catálogo vuelve a ofrecerlo.
 Los fallos permanentes de identidad, permisos o configuración detienen los intentos hasta

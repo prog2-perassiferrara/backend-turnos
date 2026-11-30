@@ -30,7 +30,7 @@ class ReservationRecoveryTests {
 
     @BeforeEach
     void setup() {
-        start = new StartReservationUseCaseImpl(patients, slots, holds, repository, messaging, guard, clock, 3);
+        start = new StartReservationUseCaseImpl(patients, slots, holds, repository, messaging, guard, clock);
         when(holds.confirm(any())).thenReturn(ReservationProcessTests.HOLD);
     }
 

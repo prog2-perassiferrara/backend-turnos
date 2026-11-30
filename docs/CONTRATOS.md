@@ -148,7 +148,7 @@ el mismo `externalPatientId=user-<id>` y nombres de la cuenta. Un 202 inicial es
 Kafka y no acredita reserva confirmada. No se accede al namespace privado de holds.
 
 Kafka v1 admite campos opcionales adicionales. Los destinos y consumer group se
-toman de la configuración asignada, sin autocrear topics productivos. Message key
+cargan por entorno con la asignación de cátedra, sin autocrear topics productivos. Message key
 siempre `reservationProcessId`; `eventId` es la idempotencia funcional.
 
 | Dirección | Evento | Efecto |

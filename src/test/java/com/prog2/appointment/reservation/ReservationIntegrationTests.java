@@ -2,18 +2,10 @@ package com.prog2.appointment.reservation;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
 import com.prog2.appointment.infrastructure.config.ReservationProperties;
-import com.prog2.appointment.integration.TestIntegrationSupport.TestClock;
-import com.prog2.appointment.integration.application.usecases.TechnicalAccessUseCaseImpl;
-import com.prog2.appointment.integration.domain.enums.AccessFailure;
-import com.prog2.appointment.integration.domain.exception.IntegrationGatewayException;
-import com.prog2.appointment.integration.domain.model.IntegrationConfiguration;
-import com.prog2.appointment.integration.domain.model.TechnicalToken;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
-import com.prog2.appointment.reservation.domain.exception.ReservationGatewayException;
 import com.prog2.appointment.reservation.domain.enums.ReservationPhase;
 import com.prog2.appointment.reservation.domain.model.ReservationPatient;
 import com.prog2.appointment.reservation.domain.model.ReservationProcess;
@@ -141,6 +133,10 @@ class ReservationIntegrationTests {
             }
         }
         PROVIDERS.settings().forEach((key, value) -> registry.add(key, () -> value));
+        registry.add("KAFKA_BOOTSTRAP_SERVERS", KAFKA::getBootstrapServers);
+        registry.add("KAFKA_CONSUMER_GROUP", () -> ReservationTestSupport.CONSUMER);
+        registry.add("RESERVATION_KAFKA_ACTIONS_TOPIC", () -> ReservationTestSupport.TOPIC);
+        registry.add("RESERVATION_KAFKA_PHONE_TOPIC", () -> ReservationTestSupport.PHONE_TOPIC);
         registry.add("DB_HOST", MYSQL::getHost);
         registry.add("DB_PORT", MYSQL::getFirstMappedPort);
         registry.add("DB_NAME", MYSQL::getDatabaseName);
@@ -239,38 +235,24 @@ class ReservationIntegrationTests {
     }
 
     @Test
-    void existingRecoveryDispatchPreparesKafkaWhenCatalogReturnsAfterStartup() {
-        var clock = new TestClock(ReservationProcessTests.NOW);
-        var offline = new AtomicBoolean(true);
-        var configuration = new IntegrationConfiguration(ReservationTestSupport.GROUP, KAFKA.getBootstrapServers(),
-                "technical-access-recovery", ReservationTestSupport.TOPIC, ReservationTestSupport.PHONE_TOPIC);
-        var access = new TechnicalAccessUseCaseImpl(() -> {
-            if (offline.get()) throw new IntegrationGatewayException(AccessFailure.TEMPORARY_UNAVAILABLE);
-            return new TechnicalToken("fictional-recovered-token", null);
-        }, _ -> configuration, clock, ReservationTestSupport.GROUP, Runnable::run);
-        access.initialize();
-        var settings = ReservationProperties.from(new MockEnvironment()
-                .withProperty("app.reservation.retry-delay", "25ms")
-                .withProperty("app.reservation.preparation-cooldown", "50ms"));
-        try (var recoveredChannel = new ReservationKafkaChannel(access, _ -> {},
-                new ReservationActionParser(json, ReservationTestSupport.GROUP), settings,
-                Executors.newSingleThreadExecutor())) {
-            var dispatcher = new ReservationRecoveryDispatcher(() -> {}, recoveredChannel);
-            dispatcher.applicationReady();
-            dispatcher.dispatch();
-            assertThatThrownBy(recoveredChannel::phoneDestination).isInstanceOf(ReservationGatewayException.class);
-
-            offline.set(false);
-            clock.advance(Duration.ofMinutes(10));
-            await().ignoreException(ReservationGatewayException.class)
-                    .atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
-                        dispatcher.dispatch();
-                        assertThat(recoveredChannel.phoneDestination().topic())
-                                .isEqualTo(ReservationTestSupport.PHONE_TOPIC);
-                    });
-            await().atMost(Duration.ofSeconds(15)).untilAsserted(
-                    () -> assertThatCode(recoveredChannel::requireReady).doesNotThrowAnyException());
-        }
+    void existingRecoveryDispatchStartsTheConfiguredConsumerAgain() {
+        var registry = org.mockito.Mockito.mock(org.springframework.kafka.config.KafkaListenerEndpointRegistry.class);
+        var listener = org.mockito.Mockito.mock(org.springframework.kafka.listener.MessageListenerContainer.class);
+        org.mockito.Mockito.when(registry.getListenerContainer(ReservationKafkaChannel.ID)).thenReturn(listener);
+        var recoveredChannel = new ReservationKafkaChannel(registry, _ -> {},
+                new ReservationActionParser(json, ReservationTestSupport.GROUP),
+                ReservationProperties.from(new MockEnvironment()),
+                new ReservationKafkaChannel.PhoneDestination(KAFKA.getBootstrapServers(),
+                        ReservationTestSupport.PHONE_TOPIC, ReservationTestSupport.GROUP), ReservationTestSupport.TOPIC);
+        var dispatcher = new ReservationRecoveryDispatcher(() -> {}, recoveredChannel);
+        dispatcher.applicationReady();
+        dispatcher.dispatch();
+        org.mockito.Mockito.verify(listener).start();
+        org.mockito.Mockito.when(listener.isRunning()).thenReturn(true, false);
+        dispatcher.dispatch();
+        org.mockito.Mockito.verify(listener).start();
+        dispatcher.dispatch();
+        org.mockito.Mockito.verify(listener, org.mockito.Mockito.times(2)).start();
     }
 
     @Test
@@ -477,13 +459,13 @@ class ReservationIntegrationTests {
                 });
         UUID id = UUID.randomUUID();
         assertThat(start(id, "09:00").statusCode()).isEqualTo(503);
-        assertThat(PROVIDERS.creates).hasValue(3);
+        assertThat(PROVIDERS.creates).hasValue(2);
         assertThat(PROVIDERS.confirmations).hasValue(0);
         assertThat(repository.find(id).orElseThrow().phase())
                 .isEqualTo(ReservationPhase.FAILED);
         assertThat(repository.findPending(owner)).isEmpty();
         assertThat(start(id, "09:00").statusCode()).isEqualTo(200);
-        assertThat(PROVIDERS.creates).hasValue(3);
+        assertThat(PROVIDERS.creates).hasValue(2);
     }
 
     @Test
