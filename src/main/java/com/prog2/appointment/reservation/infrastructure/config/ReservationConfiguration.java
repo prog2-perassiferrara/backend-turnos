@@ -1,14 +1,15 @@
 package com.prog2.appointment.reservation.infrastructure.config;
 
+import com.prog2.appointment.infrastructure.client.HttpTransport;
 import com.prog2.appointment.reservation.domain.ports.in.RecoverReservationProcessesUseCase;
 import com.prog2.appointment.reservation.application.usecases.RecoverReservationProcessesUseCaseImpl;
 import com.prog2.appointment.reservation.domain.model.ReservationRecoveryPolicy;
 
 import java.time.Clock;
 import com.prog2.appointment.reservation.application.service.ReservationExecutionGuard;
-import com.prog2.appointment.reservation.domain.ports.in.RecoverReservationCancellationsUseCase;
+import com.prog2.appointment.reservation.domain.ports.in.CancelReservationUseCase;
 import com.prog2.appointment.reservation.domain.ports.out.ReservationCancellationGateway;
-import com.prog2.appointment.reservation.application.usecases.RecoverReservationCancellationsUseCaseImpl;
+import com.prog2.appointment.reservation.application.usecases.CancelReservationUseCaseImpl;
 import com.prog2.appointment.reservation.infrastructure.client.adapter.WebClientReservationCancellationAdapter;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import com.prog2.appointment.reservation.application.usecases.SubmitReservationPhoneUseCaseImpl;
@@ -27,12 +28,9 @@ import java.util.Map;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.util.backoff.FixedBackOff;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
 import org.springframework.web.reactive.function.client.WebClient;
 import com.prog2.appointment.infrastructure.config.AvailabilityProperties;
 import com.prog2.appointment.infrastructure.config.ReservationProperties;
@@ -49,8 +47,6 @@ import com.prog2.appointment.reservation.domain.ports.out.ReservationProcessRepo
 import com.prog2.appointment.reservation.infrastructure.client.adapter.WebClientAppointmentHoldAdapter;
 import com.prog2.appointment.reservation.infrastructure.messaging.ReservationActionParser;
 import com.prog2.appointment.reservation.infrastructure.messaging.ReservationKafkaChannel;
-import io.netty.channel.ChannelOption;
-import reactor.netty.http.client.HttpClient;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -60,11 +56,11 @@ import tools.jackson.databind.json.JsonMapper;
 @EnableScheduling
 public class ReservationConfiguration {
     @Bean
-    RecoverReservationCancellationsUseCase recoverReservationCancellationsUseCase(
+    CancelReservationUseCase cancelReservationUseCase(
             ReservationProcessRepository repository, CentralAppointmentGateway central,
             ReservationCancellationGateway cancellation, Clock clock, ReservationProperties properties,
             ReservationExecutionGuard guard) {
-        return new RecoverReservationCancellationsUseCaseImpl(repository, central, cancellation, clock,
+        return new CancelReservationUseCaseImpl(repository, central, cancellation, clock,
                 properties.httpTimeout(), properties.retryDelay(), guard);
     }
 
@@ -105,10 +101,9 @@ public class ReservationConfiguration {
     @Bean
     ReservationKafkaChannel reservationKafkaChannel(
             KafkaListenerEndpointRegistry registry, ReceiveReservationActionUseCase receive,
-            ReservationActionParser parser, ReservationProperties properties,
-            ReservationKafkaChannel.PhoneDestination phones,
+            ReservationActionParser parser,
             @Value("${RESERVATION_KAFKA_ACTIONS_TOPIC}") String actions) {
-        return new ReservationKafkaChannel(registry, receive, parser, properties, phones, actions);
+        return new ReservationKafkaChannel(registry, receive, parser, actions);
     }
 
     @Bean
@@ -125,7 +120,7 @@ public class ReservationConfiguration {
     RecoverReservationProcessesUseCase recoverReservationProcessesUseCase(
             ReservationProcessRepository repository, CentralAppointmentGateway central,
             StartReservationUseCase start, ReservationExecutionGuard guard,
-            RecoverReservationCancellationsUseCase cancellations, Clock clock,
+            CancelReservationUseCase cancellations, Clock clock,
             ReservationProperties properties) {
         return new RecoverReservationProcessesUseCaseImpl(repository, central, start, guard, cancellations, clock,
                 new ReservationRecoveryPolicy(properties.retryDelay(),
@@ -207,18 +202,9 @@ public class ReservationConfiguration {
                 access, reservations.httpTimeout());
     }
 
-    @Bean
-    ApplicationListener<ApplicationReadyEvent> prepareReservationMessaging(
-            ReservationKafkaChannel channel) {
-        return _ -> channel.requestPreparation();
-    }
     /** Mismo transporte sin reintentos ni redirecciones; cada adaptador conserva su cliente. */
     private static WebClient centralClient(TechnicalAccessProperties access, ReservationProperties properties) {
         var timeout = properties.httpTimeout();
-        var transport = HttpClient.create().disableRetry(true).followRedirect(false)
-                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(timeout.toMillis()))
-                .responseTimeout(timeout);
-        return WebClient.builder().baseUrl(access.centralBaseUrl().toString())
-                .clientConnector(new ReactorClientHttpConnector(transport)).build();
+        return HttpTransport.client(access.centralBaseUrl(), timeout);
     }
 }

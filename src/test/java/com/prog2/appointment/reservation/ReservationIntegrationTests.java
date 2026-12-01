@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.awaitility.Awaitility.await;
 
-import com.prog2.appointment.infrastructure.config.ReservationProperties;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
 import com.prog2.appointment.reservation.domain.enums.ReservationPhase;
 import com.prog2.appointment.reservation.domain.model.ReservationPatient;
@@ -38,7 +37,6 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -240,10 +238,7 @@ class ReservationIntegrationTests {
         var listener = org.mockito.Mockito.mock(org.springframework.kafka.listener.MessageListenerContainer.class);
         org.mockito.Mockito.when(registry.getListenerContainer(ReservationKafkaChannel.ID)).thenReturn(listener);
         var recoveredChannel = new ReservationKafkaChannel(registry, _ -> {},
-                new ReservationActionParser(json, ReservationTestSupport.GROUP),
-                ReservationProperties.from(new MockEnvironment()),
-                new ReservationKafkaChannel.PhoneDestination(KAFKA.getBootstrapServers(),
-                        ReservationTestSupport.PHONE_TOPIC, ReservationTestSupport.GROUP), ReservationTestSupport.TOPIC);
+                new ReservationActionParser(json, ReservationTestSupport.GROUP), ReservationTestSupport.TOPIC);
         var dispatcher = new ReservationRecoveryDispatcher(() -> {}, recoveredChannel);
         dispatcher.applicationReady();
         dispatcher.dispatch();

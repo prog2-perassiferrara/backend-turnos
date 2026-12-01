@@ -61,7 +61,6 @@ cuenta registrada manualmente, cuya sesión de cátedra administra Catálogo.
 | `AVAILABILITY_TIME_ZONE` | Opcional, zona de atención; por defecto `America/Argentina/Buenos_Aires`, independiente de la del dispositivo/contenedor. |
 | `AVAILABILITY_HTTP_TIMEOUT` | Opcional, conexión/lectura para agenda y ocupaciones, incluida la consulta ante un hold incierto. Por defecto `5s`; total por proveedor de `10s`. |
 | `RESERVATION_HTTP_TIMEOUT` | Opcional, conexión/lectura de los POST y la consulta de reservas, `5s`; total por llamada de hasta `10s`. Sin replay del transporte. |
-| `RESERVATION_METADATA_TIMEOUT` | Opcional, espera de metadata Kafka, `5s`. |
 | `RESERVATION_ATTEMPTS` | Opcional, presupuesto de recepción Kafka y de publicación por ciclo, `3` intentos en total; admite 1 a 10. La creación de un hold permite como máximo un POST adicional tras verificar que el horario no está ocupado. |
 | `RESERVATION_RETRY_DELAY` | Opcional, pausa entre intentos Kafka y ciclos de recuperación, `5s`. |
 | `RESERVATION_PHONE_PUBLISH_TIMEOUT` | Opcional, metadata más bloqueo de envío, y espera de ACK: `5s` por presupuesto, hasta `10s` en total. |

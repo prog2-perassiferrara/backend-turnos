@@ -7,7 +7,6 @@ import org.springframework.core.env.Environment;
 /** Parámetros operativos con defaults; no almacena sesión, claves ni estado del consumidor. */
 public record ReservationProperties(
         Duration httpTimeout,
-        Duration metadataTimeout,
         int attempts,
         Duration retryDelay,
         Duration preparationCooldown,
@@ -15,7 +14,6 @@ public record ReservationProperties(
         Duration resultVerificationDelay) {
     public ReservationProperties {
         validate(httpTimeout);
-        validate(metadataTimeout);
         validate(retryDelay);
         validate(preparationCooldown);
         validate(phonePublishTimeout);
@@ -35,7 +33,6 @@ public record ReservationProperties(
         try {
             return new ReservationProperties(
                     duration(environment, "http-timeout", "5s"),
-                    duration(environment, "metadata-timeout", "5s"),
                     Integer.parseInt(environment.getProperty("app.reservation.attempts", "3")),
                     duration(environment, "retry-delay", "5s"),
                     duration(environment, "preparation-cooldown", "30s"),

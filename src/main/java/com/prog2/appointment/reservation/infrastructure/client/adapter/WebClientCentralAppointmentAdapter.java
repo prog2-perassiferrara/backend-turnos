@@ -22,9 +22,7 @@ import java.time.Duration;
 import java.util.Optional;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Arrays;
-import java.util.HashSet;
 
 /** Busca evidencia exacta en páginas válidas; no certifica el historial posterior a la coincidencia. */
 @RequiredArgsConstructor
@@ -36,7 +34,6 @@ public final class WebClientCentralAppointmentAdapter implements CentralAppointm
     @Override
     public Optional<CentralAppointment> find(ReservationProcess process) {
         var matches = new HashMap<String, CentralAppointment>();
-        var conflicts = new HashSet<String>();
         Long expectedTotal = null;
         long deadline = System.nanoTime() + timeout.multipliedBy(2).toNanos();
         try {
@@ -45,10 +42,14 @@ public final class WebClientCentralAppointmentAdapter implements CentralAppointm
             for (int page = 0; page < 3; page++) {
                 var result = page(patient, page, token, deadline);
                 if (result == null) return Optional.empty();
-                if (!collect(result, patient, matches, conflicts)) return Optional.empty();
                 long total = Long.parseLong(result.total());
-                if (!validPage(result, page, total, expectedTotal)) {
-                    return Optional.empty();
+                if (!validPage(result, page, total, expectedTotal)) return Optional.empty();
+                for (var item : result.rows()) {
+                    if (item == null || !patient.equals(item.externalPatientId())) return Optional.empty();
+                    var candidate = appointment(item);
+                    if (candidate == null) return Optional.empty();
+                    var previous = matches.putIfAbsent(candidate.centralProcessId(), candidate);
+                    if (previous != null && !previous.equals(candidate)) return Optional.empty();
                 }
                 expectedTotal = total;
                 var match = matches.values().stream().filter(value -> value.belongsTo(process)).findFirst();
@@ -60,36 +61,6 @@ public final class WebClientCentralAppointmentAdapter implements CentralAppointm
         } catch (RuntimeException _) {
             throw unavailable();
         }
-    }
-
-    private static boolean collect(
-            PageResult result,
-            String patient,
-            Map<String, CentralAppointment> matches,
-            java.util.Set<String> conflicts) {
-        boolean valid = true;
-        for (var item : result.rows().stream().limit(100).toList()) {
-            var candidate =
-                    item != null && patient.equals(item.externalPatientId())
-                            ? appointment(item)
-                            : null;
-            if (candidate == null || !collectCandidate(candidate, matches, conflicts))
-                valid = false;
-        }
-        return valid;
-    }
-
-    private static boolean collectCandidate(
-            CentralAppointment candidate,
-            Map<String, CentralAppointment> matches,
-            java.util.Set<String> conflicts) {
-        String key = candidate.centralProcessId();
-        if (conflicts.contains(key)) return false;
-        var prior = matches.putIfAbsent(key, candidate);
-        if (prior == null || prior.equals(candidate)) return true;
-        matches.remove(key);
-        conflicts.add(key);
-        return false;
     }
 
     private static boolean validPage(PageResult result, int page, long total, Long expectedTotal) {

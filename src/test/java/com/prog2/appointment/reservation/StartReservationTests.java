@@ -543,11 +543,6 @@ class StartReservationTests {
             return find(id);
         }
 
-        @Override
-        public void deferRecovery(UUID id, Instant nextAttempt) {
-            recoveryNext.merge(id, nextAttempt, (old, next) -> old.isAfter(next) ? old : next);
-        }
-
 
 
         @Override

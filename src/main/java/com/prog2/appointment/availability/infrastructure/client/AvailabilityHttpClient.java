@@ -1,13 +1,12 @@
 package com.prog2.appointment.availability.infrastructure.client;
 
+import com.prog2.appointment.infrastructure.client.HttpTransport;
 import lombok.RequiredArgsConstructor;
 import java.time.Duration;
 import java.util.function.BiFunction;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.client.WebClient;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import reactor.core.publisher.Mono;
 import com.prog2.appointment.availability.domain.enums.AvailabilityFailure;
 import com.prog2.appointment.availability.domain.exception.AvailabilityGatewayException;
 
@@ -36,10 +35,8 @@ public final class AvailabilityHttpClient {
                         if (status == 200) {
                             return response.bodyToMono(responseType);
                         }
-                        return response.bodyToMono(ProblemCode.class).onErrorReturn(new ProblemCode(null))
-                                .defaultIfEmpty(new ProblemCode(null))
-                                .flatMap(problem -> Mono.error(
-                                        new AvailabilityGatewayException(classify.apply(status, problem.code()))));
+                        return HttpTransport.failure(response,
+                                (http, code) -> new AvailabilityGatewayException(classify.apply(http, code)));
                     }).block(totalTimeout);
             if (result == null) {
                 throw new AvailabilityGatewayException(unavailable);
@@ -53,7 +50,4 @@ public final class AvailabilityHttpClient {
         }
     }
 
-    /** Solo se conserva code; los demás campos del error externo no se utilizan. */
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    private record ProblemCode(String code) { }
 }

@@ -14,6 +14,8 @@ import tools.jackson.databind.json.JsonMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import org.apache.kafka.clients.admin.Admin;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -32,7 +34,7 @@ public final class KafkaPhoneSubmissionAdapter implements PhonePublicationGatewa
             throw unavailable();
         try {
             if (!destination.groupId().equals(phone.event().groupId())) throw unavailable();
-            ReservationKafkaChannel.verifyMetadata(destination.bootstrap(), List.of(destination.topic()),
+            verifyMetadata(destination.bootstrap(), destination.topic(),
                     Duration.ofMillis(Math.max(1, timeout.toMillis() / 2)));
             String payload = json.writeValueAsString(PhoneSubmissionEvent.from(phone));
             if (!clock.instant().isBefore(phone.expiresAt())) throw unavailable();
@@ -49,6 +51,32 @@ public final class KafkaPhoneSubmissionAdapter implements PhonePublicationGatewa
     private static ReservationGatewayException unavailable() {
         return new ReservationGatewayException(
                 ReservationFailure.PHONE_PUBLICATION_UNCERTAIN, true, false);
+    }
+
+    private static void verifyMetadata(String servers, String topic, Duration timeout)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        var settings =
+                Map.<String, Object>of(
+                        "bootstrap.servers",
+                        servers,
+                        "default.api.timeout.ms",
+                        Math.toIntExact(timeout.toMillis()),
+                        "request.timeout.ms",
+                        Math.toIntExact(timeout.toMillis()),
+                        "retries",
+                        0);
+        var admin = Admin.create(settings);
+        try {
+            var description =
+                    admin.describeTopics(List.of(topic))
+                            .allTopicNames()
+                            .get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (description.get(topic).partitions().isEmpty()) {
+                throw new IllegalStateException("Phone topic has no partitions");
+            }
+        } finally {
+            admin.close(Duration.ZERO);
+        }
     }
 
 }

@@ -52,8 +52,11 @@ Dominio no depende de Spring, JPA, HTTP ni Kafka. Aplicación coordina por puert
 los adaptadores componen las lecturas públicas entre slices. DTO REST, Entity JPA
 y dominio están separados por mappers. `@Component` e inyección por constructor
 resuelven colaboradores triviales. `@Configuration` conserva clientes, relojes y
-objetos que necesitan parámetros. `TransactionalReservationStore` es una frontera
-`@Transactional` separada: no mantiene una transacción SQL abierta durante HTTP.
+objetos que necesitan parámetros. `ReservationTransactions` abre las unidades
+SQL con `@Transactional`. `JpaReservationProcessAdapter` recibe el resultado tras
+el commit y traduce sus fallos. Las llamadas HTTP ocurren fuera de la transacción.
+Spring inicia el listener Kafka al arrancar y el caso de uso comprueba su
+asignación antes de solicitar el hold.
 
 ## Modelo de datos de Turnos
 
@@ -181,6 +184,11 @@ automática al salir de la pantalla.
 
 ## Recovery, cancelación y límites operativos
 
+El caso de uso de cancelación registra la intención autenticada y también permite
+retomarla desde el recuperador. En SQL, inicio, teléfono, eventos y cancelación
+usan la misma escritura de transiciones sobre la entidad. El cierre de un envío
+de teléfono se confirma en la misma transacción cuando corresponde.
+
 Recovery periódico procesa lotes de hasta diez y conserva la próxima revisión SQL.
 Puede confirmar un `HELD` vigente solo con permiso durable y sin intento anterior.
 Los checkpoints inciertos se consultan por REST antes de repetir efectos. Un plazo
@@ -208,7 +216,8 @@ el resultado es **inconcluso**, no prueba inexistencia o liberación. Esto limit
 recuperación automática de reservas fuera de ese recorrido.
 
 Registro/login y GET/List propios funcionan sin proveedores remotos, con MySQL y
-configuración local válidos. Nuevas reservas exigen Catálogo vigente y Kafka preparado.
+configuración local válidos. Nuevas reservas exigen Catálogo vigente y una partición asignada en el topic de
+acciones. El publicador del outbox comprueba el topic de teléfono antes de enviar.
 Un acceso técnico ya adquirido puede usarse durante una caída de Catálogo.
 Health `UP` indica salud técnica. La adquisición inicial obtiene el JWT desde Catálogo
 y valida la configuración de cátedra, con hasta tres intentos ante fallos recuperables.

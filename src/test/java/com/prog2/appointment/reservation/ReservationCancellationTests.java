@@ -24,7 +24,6 @@ class ReservationCancellationTests {
     private final ReservationCancellationGateway gateway = mock(ReservationCancellationGateway.class);
     private final Clock clock = mock(Clock.class);
     private final ReservationExecutionGuard guard = new ReservationExecutionGuard();
-    private RecoverReservationCancellationsUseCaseImpl recovery;
     private CancelReservationUseCaseImpl useCase;
 
     @BeforeEach
@@ -32,9 +31,8 @@ class ReservationCancellationTests {
         when(clock.instant()).thenReturn(NOW);
         doAnswer(call -> Optional.of(central(call.getArgument(0), CentralAppointmentState.CONFIRMED))).when(central).find(any());
         doAnswer(call -> evidence(call.getArgument(0))).when(gateway).cancel(any());
-        recovery = new RecoverReservationCancellationsUseCaseImpl(repository, central, gateway,
+        useCase = new CancelReservationUseCaseImpl(repository, central, gateway,
                 clock, Duration.ofSeconds(2), RETRY, guard);
-        useCase = new CancelReservationUseCaseImpl(repository, recovery, clock);
     }
 
     private static ReservationProcess confirmed() {
@@ -128,7 +126,7 @@ class ReservationCancellationTests {
         var order = inOrder(central, gateway);
         for (int i=0;i<3;i++) { order.verify(central).find(any()); order.verify(gateway).cancel(any()); }
         when(clock.instant()).thenReturn(NOW.plusSeconds(10));
-        recovery.recover(p.id()); recovery.recover(p.id());
+        useCase.recover(p.id()); useCase.recover(p.id());
         verify(gateway, times(3)).cancel(any());
         doAnswer(call -> evidence(call.getArgument(0))).when(gateway).cancel(any());
         assertThat(useCase.cancel(p.ownerId(), p.id()).process().phase()).isEqualTo(ReservationPhase.CANCELLED);
@@ -153,7 +151,7 @@ class ReservationCancellationTests {
         verify(gateway, times(1)).cancel(any());
         when(clock.instant()).thenReturn(NOW.plusSeconds(10));
         doReturn(Optional.of(central(p, CentralAppointmentState.CANCELLED))).when(central).find(any());
-        assertThat(recovery.recover(p.id()).process().phase()).isEqualTo(ReservationPhase.CANCELLED);
+        assertThat(useCase.recover(p.id()).process().phase()).isEqualTo(ReservationPhase.CANCELLED);
         verify(gateway, times(1)).cancel(any());
     }
 
@@ -164,7 +162,7 @@ class ReservationCancellationTests {
         verifyNoInteractions(gateway);
         when(clock.instant()).thenReturn(NOW.plusSeconds(10));
         doReturn(Optional.of(central(p, CentralAppointmentState.CONFIRMED))).when(central).find(any());
-        assertThat(recovery.recover(p.id()).process().phase()).isEqualTo(ReservationPhase.CANCELLED);
+        assertThat(useCase.recover(p.id()).process().phase()).isEqualTo(ReservationPhase.CANCELLED);
     }
 
     @Test
@@ -174,7 +172,7 @@ class ReservationCancellationTests {
         var result = useCase.cancel(p.ownerId(), p.id());
         assertThat(result.process().cancellation()).isEqualTo(CancellationState.RETRY_REQUIRED);
         assertThat(result.process().phase()).isEqualTo(ReservationPhase.CONFIRMED);
-        when(clock.instant()).thenReturn(NOW.plusSeconds(10)); recovery.recover(p.id());
+        when(clock.instant()).thenReturn(NOW.plusSeconds(10)); useCase.recover(p.id());
         verify(gateway, times(1)).cancel(any());
     }
 
@@ -207,9 +205,9 @@ class ReservationCancellationTests {
     void anActiveLocalExecutionPreventsAnotherTransportAttempt() {
         var p = save(); repository.requestCancellation(p.ownerId(), p.id(), NOW);
         try (var _ = guard.tryAcquire(p.id()).orElseThrow()) {
-            assertThat(recovery.recover(p.id()).process().cancellation()).isEqualTo(CancellationState.PENDING);
+            assertThat(useCase.recover(p.id()).process().cancellation()).isEqualTo(CancellationState.PENDING);
             verifyNoInteractions(central, gateway);
         }
-        assertThat(recovery.recover(p.id()).process().phase()).isEqualTo(ReservationPhase.CANCELLED);
+        assertThat(useCase.recover(p.id()).process().phase()).isEqualTo(ReservationPhase.CANCELLED);
     }
 }

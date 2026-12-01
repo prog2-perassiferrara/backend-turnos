@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.*;
 import com.prog2.appointment.integration.TestIntegrationSupport;
 import com.prog2.appointment.reservation.domain.enums.*;
 import com.prog2.appointment.reservation.domain.model.*;
-import com.prog2.appointment.reservation.domain.ports.in.RecoverReservationCancellationsUseCase;
+import com.prog2.appointment.reservation.domain.ports.in.CancelReservationUseCase;
 import com.prog2.appointment.reservation.domain.ports.in.RecoverReservationProcessesUseCase;
 import com.prog2.appointment.reservation.domain.ports.out.*;
 import com.prog2.appointment.reservation.infrastructure.messaging.PhoneSubmissionDispatcher;
@@ -52,7 +52,7 @@ class ReservationCancellationIntegrationTests {
     private final JsonMapper json;
     private final JdbcTemplate jdbc;
     private final ReservationProcessRepository repository;
-    private final RecoverReservationCancellationsUseCase recover;
+    private final CancelReservationUseCase recover;
     private final RecoverReservationProcessesUseCase reviews;
     private final ReservationActionParser parser;
     private final CommitFaultDataSource faults;
@@ -66,7 +66,7 @@ class ReservationCancellationIntegrationTests {
 
     ReservationCancellationIntegrationTests(@LocalServerPort int port, JsonMapper json,
             JdbcTemplate jdbc, ReservationProcessRepository repository,
-            RecoverReservationCancellationsUseCase recover, RecoverReservationProcessesUseCase reviews, ReservationActionParser parser,
+            CancelReservationUseCase recover, RecoverReservationProcessesUseCase reviews, ReservationActionParser parser,
             CommitFaultDataSource faults, TestClock clock, TestPublisher publisher,
             PhoneSubmissionDispatcher phones, ThreadPoolTaskScheduler scheduler) {
         this.port = port; this.json = json; this.jdbc = jdbc; this.repository = repository;

@@ -256,7 +256,6 @@ class ReservationGatewayTests {
     @CsvSource({
         "app.reservation.http-timeout,0s",
         "app.reservation.http-timeout,2147483648ms",
-        "app.reservation.metadata-timeout,invalid",
         "app.reservation.attempts,0",
         "app.reservation.attempts,11",
         "app.reservation.retry-delay,-1s",
@@ -279,7 +278,6 @@ class ReservationGatewayTests {
         assertThat(settings.attempts()).isEqualTo(3);
         assertThat(settings.phonePublishTimeout()).isEqualTo(Duration.ofSeconds(5));
         assertThat(settings.resultVerificationDelay()).isEqualTo(Duration.ofSeconds(30));
-        assertThat(settings.metadataTimeout()).isEqualTo(Duration.ofSeconds(5));
         assertThat(settings.preparationCooldown()).isEqualTo(Duration.ofSeconds(30));
     }
 

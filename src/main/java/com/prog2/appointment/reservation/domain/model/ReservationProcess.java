@@ -7,6 +7,7 @@ import com.prog2.appointment.reservation.domain.enums.CancellationState;
 import java.util.UUID;
 import com.prog2.appointment.reservation.domain.enums.CentralAppointmentState;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
+import com.prog2.appointment.reservation.domain.enums.ReservationActionType;
 import com.prog2.appointment.reservation.domain.enums.ReservationPhase;
 import com.prog2.appointment.reservation.domain.exception.ReservationGatewayException;
 
@@ -95,7 +96,7 @@ public record ReservationProcess(
         if (phase != ReservationPhase.HELD) {
             return this;
         }
-        return change(ReservationPhase.CONFIRMATION_PENDING, hold, requestEventId, reservationId, null, null);
+        return moveTo(ReservationPhase.CONFIRMATION_PENDING, null, null);
     }
 
     /**
@@ -121,75 +122,34 @@ public record ReservationProcess(
     }
 
     private ReservationProcess expireKnownHold(Instant now) {
-        return change(ReservationPhase.EXPIRED, hold, requestEventId, reservationId,
-                "UNCONFIRMED_HOLD_EXPIRED", now);
+        return moveTo(ReservationPhase.EXPIRED, "UNCONFIRMED_HOLD_EXPIRED", now);
     }
 
     /** Una solicitud Kafka ya recibida prevalece sobre la respuesta REST más lenta. */
     public ReservationProcess acceptInitialConfirmation(HoldDetails value) {
-        if (!Objects.equals(hold, value)) {
-            return phase.isFinal()
-                    ? this
-                    : change(
-                            ReservationPhase.RECONCILIATION_REQUIRED,
-                            hold,
-                            requestEventId,
-                            reservationId,
-                            ReservationFailure.CORRELATION_MISMATCH.name(),
-                            null);
-        }
-        if (phase != ReservationPhase.CONFIRMATION_PENDING) {
-            return this;
-        }
-        return change(
-                ReservationPhase.WAITING_FOR_REQUEST,
-                hold,
-                requestEventId,
-                reservationId,
-                null,
-                null);
+        if (!Objects.equals(hold, value)) return inconsistent();
+        return phase == ReservationPhase.CONFIRMATION_PENDING
+                ? moveTo(ReservationPhase.WAITING_FOR_REQUEST, null, null) : this;
     }
 
     /** Clasifica efectos potenciales sin convertir un rechazo de confirmación en cancelación. */
     public ReservationProcess recordFailure(ReservationGatewayException failure, Instant now) {
-        if (phase.isFinal()) {
-            return this;
-        }
-        if (phase == ReservationPhase.PHONE_QUEUED
-                || phase == ReservationPhase.WAITING_FOR_RESULT) {
-            return this;
-        }
+        if (phase.isFinal() || phase == ReservationPhase.PHONE_QUEUED
+                || phase == ReservationPhase.WAITING_FOR_RESULT) return this;
+        String reason = failure.failure().name();
         if (failure.failure() == ReservationFailure.HOLD_EXPIRED) {
-            return change(
-                    ReservationPhase.EXPIRED,
-                    hold,
-                    requestEventId,
-                    reservationId,
-                    failure.failure().name(),
-                    now);
+            return moveTo(ReservationPhase.EXPIRED, reason, now);
         }
-        if (phase == ReservationPhase.WAITING_FOR_PHONE
-                || phase == ReservationPhase.WAITING_FOR_REQUEST) {
+        if (phase == ReservationPhase.WAITING_FOR_PHONE || phase == ReservationPhase.WAITING_FOR_REQUEST) {
             return this;
         }
         if (hold == null) {
-            var state =
-                    !failure.attempted() || failure.definitive()
-                            ? ReservationPhase.FAILED
-                            : ReservationPhase.HOLD_PENDING;
-            return change(
-                    state,
-                    null,
-                    requestEventId,
-                    reservationId,
-                    failure.failure().name(),
-                    state.isFinal() ? now : null);
+            return !failure.attempted() || failure.definitive()
+                    ? moveTo(ReservationPhase.FAILED, reason, now)
+                    : moveTo(ReservationPhase.HOLD_PENDING, reason, null);
         }
-        var state =
-                failure.definitive()
-                        ? ReservationPhase.RECONCILIATION_REQUIRED
-                        : ReservationPhase.CONFIRMATION_PENDING;
-        return change(state, hold, requestEventId, reservationId, failure.failure().name(), null);
+        return moveTo(failure.definitive() ? ReservationPhase.RECONCILIATION_REQUIRED
+                : ReservationPhase.CONFIRMATION_PENDING, reason, null);
     }
 
     /**
@@ -204,55 +164,21 @@ public record ReservationProcess(
                 || !hold.holdId().equals(correlation.holdId())) {
             return this;
         }
-        if (phase.isFinal()
-                && !(phase == ReservationPhase.CONFIRMED
-                        && action.type()
-                                == com.prog2.appointment.reservation.domain.enums
-                                        .ReservationActionType.CANCELLED)) {
-            return this;
-        }
-        if (action.selection() != null && !selection.equals(action.selection())) {
-            return inconsistent();
-        }
-        if (action.type()
-                        != com.prog2.appointment.reservation.domain.enums.ReservationActionType
-                                .PHONE_REQUESTED
-                && requestEventId != null
-                && !requestEventId.equals(correlation.requestEventId())) {
-            return inconsistent();
-        }
+        if (phase.isFinal() && (phase != ReservationPhase.CONFIRMED
+                || action.type() != ReservationActionType.CANCELLED)) return this;
+        if (action.selection() != null && !selection.equals(action.selection())) return inconsistent();
+        if (action.type() != ReservationActionType.PHONE_REQUESTED && requestEventId != null
+                && !requestEventId.equals(correlation.requestEventId())) return inconsistent();
         return switch (action.type()) {
             case PHONE_REQUESTED -> phoneRequested(action);
             case PHONE_REJECTED -> phoneRejected(action);
-            case EXPIRED ->
-                    change(
-                            ReservationPhase.EXPIRED,
-                            hold,
-                            requestEventId,
-                            reservationId,
-                            "HOLD_EXPIRED",
-                            now);
+            case EXPIRED -> moveTo(ReservationPhase.EXPIRED, "HOLD_EXPIRED", now);
             case INVALID -> inconsistent();
-            case CONFIRMED ->
-                    change(
-                            ReservationPhase.CONFIRMED,
-                            hold,
-                            correlation.requestEventId(),
-                            action.reservationId(),
-                            null,
-                            now);
-            case CANCELLED -> {
-                if (reservationId != null && !reservationId.equals(action.reservationId())) {
-                    yield this;
-                }
-                yield change(
-                        ReservationPhase.CANCELLED,
-                        hold,
-                        correlation.requestEventId(),
-                        action.reservationId(),
-                        null,
-                        now);
-            }
+            case CONFIRMED -> recordOutcome(ReservationPhase.CONFIRMED, correlation.requestEventId(),
+                    action.reservationId(), now);
+            case CANCELLED -> reservationId != null && !reservationId.equals(action.reservationId())
+                    ? this : recordOutcome(ReservationPhase.CANCELLED, correlation.requestEventId(),
+                            action.reservationId(), now);
             case OTHER -> this;
         };
     }
@@ -268,13 +194,8 @@ public record ReservationProcess(
                 || phase == ReservationPhase.WAITING_FOR_RESULT) {
             return this;
         }
-        return change(
-                ReservationPhase.WAITING_FOR_PHONE,
-                hold,
-                action.correlation().eventId(),
-                reservationId,
-                null,
-                null);
+        return change(ReservationPhase.WAITING_FOR_PHONE, hold,
+                action.correlation().eventId(), reservationId, null, null);
     }
 
     /**
@@ -289,47 +210,24 @@ public record ReservationProcess(
 
     /** Conserva la intención telefónica antes de cualquier publicación. */
     public ReservationProcess queuePhone() {
-        return change(
-                ReservationPhase.PHONE_QUEUED, hold, requestEventId, reservationId, null, null);
+        return moveTo(ReservationPhase.PHONE_QUEUED, null, null);
     }
 
     /** El ACK solo permite avanzar la respuesta todavía activa. */
     public ReservationProcess phonePublished() {
         return phase == ReservationPhase.PHONE_QUEUED
-                ? change(
-                        ReservationPhase.WAITING_FOR_RESULT,
-                        hold,
-                        requestEventId,
-                        reservationId,
-                        null,
-                        null)
-                : this;
+                ? moveTo(ReservationPhase.WAITING_FOR_RESULT, null, null) : this;
     }
 
     /** Detiene el envío sin presentar un plazo local como cierre central. */
     public ReservationProcess phoneWindowClosed() {
-        return phase == ReservationPhase.PHONE_QUEUED
-                        || phase == ReservationPhase.WAITING_FOR_RESULT
-                ? change(
-                        ReservationPhase.RECONCILIATION_REQUIRED,
-                        hold,
-                        requestEventId,
-                        reservationId,
-                        "PHONE_WINDOW_CLOSED",
-                        null)
-                : this;
+        return phase == ReservationPhase.PHONE_QUEUED || phase == ReservationPhase.WAITING_FOR_RESULT
+                ? moveTo(ReservationPhase.RECONCILIATION_REQUIRED, "PHONE_WINDOW_CLOSED", null) : this;
     }
 
     private ReservationProcess phoneRejected(ReservationAction action) {
-        if (requestEventId == null || !hold.expiresAtMatches(action.expiresAt()))
-            return inconsistent();
-        return change(
-                ReservationPhase.WAITING_FOR_PHONE,
-                hold,
-                requestEventId,
-                reservationId,
-                "PHONE_REJECTED",
-                null);
+        if (requestEventId == null || !hold.expiresAtMatches(action.expiresAt())) return inconsistent();
+        return moveTo(ReservationPhase.WAITING_FOR_PHONE, "PHONE_REJECTED", null);
     }
 
     /** Aplica evidencia REST sobre la versión actual sin fabricar eventos ni reabrir cierres. */
@@ -361,53 +259,26 @@ public record ReservationProcess(
                 && !(phase == ReservationPhase.CONFIRMED
                         && evidence.state() == CentralAppointmentState.CANCELLED)) return this;
         return switch (evidence.state()) {
-            case PHONE_PENDING ->
-                    phase == ReservationPhase.CONFIRMATION_PENDING
-                            ? change(
-                                    ReservationPhase.WAITING_FOR_REQUEST,
-                                    hold,
-                                    requestEventId,
-                                    reservationId,
-                                    null,
-                                    null)
-                            : this;
-            case CONFIRMED ->
-                    change(
-                            ReservationPhase.CONFIRMED,
-                            hold,
-                            requestEventId,
-                            evidence.reservationId(),
-                            null,
-                            now);
-            case CANCELLED ->
-                    change(
-                            ReservationPhase.CANCELLED,
-                            hold,
-                            requestEventId,
-                            evidence.reservationId(),
-                            null,
-                            now);
-            case FAILED ->
-                    change(
-                            ReservationPhase.FAILED,
-                            hold,
-                            requestEventId,
-                            evidence.reservationId(),
-                            "CENTRAL_PROCESS_FAILED",
-                            now);
+            case PHONE_PENDING -> phase == ReservationPhase.CONFIRMATION_PENDING
+                    ? moveTo(ReservationPhase.WAITING_FOR_REQUEST, null, null) : this;
+            case CONFIRMED -> recordOutcome(ReservationPhase.CONFIRMED, requestEventId, evidence.reservationId(), now);
+            case CANCELLED -> recordOutcome(ReservationPhase.CANCELLED, requestEventId, evidence.reservationId(), now);
+            case FAILED -> change(ReservationPhase.FAILED, hold, requestEventId,
+                    evidence.reservationId(), "CENTRAL_PROCESS_FAILED", now);
         };
     }
 
     private ReservationProcess inconsistent() {
-        return phase.isFinal()
-                ? this
-                : change(
-                        ReservationPhase.RECONCILIATION_REQUIRED,
-                        hold,
-                        requestEventId,
-                        reservationId,
-                        ReservationFailure.CORRELATION_MISMATCH.name(),
-                        null);
+        return phase.isFinal() ? this
+                : moveTo(ReservationPhase.RECONCILIATION_REQUIRED, ReservationFailure.CORRELATION_MISMATCH.name(), null);
+    }
+
+    private ReservationProcess moveTo(ReservationPhase next, String reason, Instant closed) {
+        return change(next, hold, requestEventId, reservationId, reason, closed);
+    }
+
+    private ReservationProcess recordOutcome(ReservationPhase next, String request, Long reservation, Instant closed) {
+        return change(next, hold, request, reservation, null, closed);
     }
 
     private ReservationProcess change(

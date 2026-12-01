@@ -161,10 +161,4 @@ public class ReservationProcessEntity {
         recoveryNextAttemptAt = nextAttempt;
     }
 
-    /** Conserva una reserva posterior ya concedida a otro recorrido. */
-    public void deferRecovery(Instant nextAttempt) {
-        if (recoveryNextAttemptAt == null || recoveryNextAttemptAt.isBefore(nextAttempt))
-            recoveryNextAttemptAt = nextAttempt;
-    }
-
 }

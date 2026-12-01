@@ -13,7 +13,7 @@ import com.prog2.appointment.reservation.domain.ports.in.StartReservationUseCase
 import com.prog2.appointment.reservation.domain.ports.out.CentralAppointmentGateway;
 import com.prog2.appointment.reservation.application.service.ReservationExecutionGuard;
 import com.prog2.appointment.reservation.domain.ports.out.ReservationProcessRepository;
-import com.prog2.appointment.reservation.domain.ports.in.RecoverReservationCancellationsUseCase;
+import com.prog2.appointment.reservation.domain.ports.in.CancelReservationUseCase;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
@@ -26,7 +26,7 @@ public final class RecoverReservationProcessesUseCaseImpl implements RecoverRese
     private final CentralAppointmentGateway central;
     private final StartReservationUseCase start;
     private final ReservationExecutionGuard guard;
-    private final RecoverReservationCancellationsUseCase cancellations;
+    private final CancelReservationUseCase cancellations;
     private final Clock clock;
     private final ReservationRecoveryPolicy policy;
 
@@ -58,10 +58,7 @@ public final class RecoverReservationProcessesUseCaseImpl implements RecoverRese
             return;
         }
         var acquired = guard.tryAcquire(id);
-        if (acquired.isEmpty()) {
-            repository.deferRecovery(id, clock.instant().plus(policy.retryDelay()));
-            return;
-        }
+        if (acquired.isEmpty()) return;
         boolean resume = false;
         try (var _ = acquired.orElseThrow()) {
             var now = clock.instant();

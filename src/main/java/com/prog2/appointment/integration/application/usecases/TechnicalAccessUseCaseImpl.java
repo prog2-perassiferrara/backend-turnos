@@ -28,7 +28,7 @@ public final class TechnicalAccessUseCaseImpl implements TechnicalAccessUseCase 
     private final Executor executor;
     // El monitor protege la admisión y la sesión. Las llamadas HTTP se hacen fuera del monitor.
     private TechnicalAccess current;
-    private String rejectedToken;
+    private volatile String rejectedToken;
     private boolean initialized;
     private boolean acquiring;
     private Instant nextAttempt; // Sin fecha antes del arranque o tras un fallo permanente.
@@ -96,12 +96,16 @@ public final class TechnicalAccessUseCaseImpl implements TechnicalAccessUseCase 
     private TechnicalAccess fetchAccess() {
         var token = catalog.fetchToken();
         if (token == null) throw new IntegrationGatewayException(AccessFailure.INVALID_RESPONSE);
-        synchronized (this) {
-            if (!token.isUsableAt(clock.instant()) || token.value().equals(rejectedToken)) {
-                throw new IntegrationGatewayException(AccessFailure.CENTRAL_TOKEN_REJECTED);
-            }
+        if (!token.isUsableAt(clock.instant()) || token.value().equals(rejectedToken)) {
+            throw new IntegrationGatewayException(AccessFailure.CENTRAL_TOKEN_REJECTED);
         }
-        var configuration = fetchConfiguration(token);
+        IntegrationConfiguration configuration;
+        try {
+            configuration = central.fetchConfiguration(token);
+        } catch (IntegrationGatewayException failure) {
+            if (failure.failure() == AccessFailure.CENTRAL_TOKEN_REJECTED) rejectedToken = token.value();
+            throw failure;
+        }
         if (configuration == null || !expectedGroup.equals(configuration.groupId()) || !configuration.isComplete()) {
             throw new IntegrationGatewayException(AccessFailure.INVALID_RESPONSE);
         }
@@ -111,25 +115,11 @@ public final class TechnicalAccessUseCaseImpl implements TechnicalAccessUseCase 
         return new TechnicalAccess(token, configuration);
     }
 
-    private IntegrationConfiguration fetchConfiguration(TechnicalToken token) {
-        try {
-            return central.fetchConfiguration(token);
-        } catch (IntegrationGatewayException exception) {
-            if (exception.failure() == AccessFailure.CENTRAL_TOKEN_REJECTED) {
-                synchronized (this) { rejectedToken = token.value(); }
-            }
-            throw exception;
-        }
-    }
-
     private synchronized void finishAcquisition(TechnicalAccess access, AccessFailure failure) {
         current = access;
         acquiring = false;
-        if (access != null || failure.isRetryable() || failure == AccessFailure.CENTRAL_TOKEN_REJECTED) {
-            // Un 401 central detiene el ciclo actual. Otro JWT puede estar disponible más adelante.
-            nextAttempt = clock.instant().plus(RETRY_DELAY);
-        } else {
-            nextAttempt = null;
-        }
+        // Un 401 central detiene el ciclo actual. Otro JWT puede estar disponible más adelante.
+        nextAttempt = access != null || failure.isRetryable() || failure == AccessFailure.CENTRAL_TOKEN_REJECTED
+                ? clock.instant().plus(RETRY_DELAY) : null;
     }
 }

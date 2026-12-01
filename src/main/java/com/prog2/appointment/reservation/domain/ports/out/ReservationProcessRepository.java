@@ -64,9 +64,6 @@ public interface ReservationProcessRepository {
      */
     Optional<ReservationProcess> beginRecovery(UUID id, Instant now, Duration retry, Duration initialDelay);
 
-    /** Difiere un trabajo que sigue activo, sin gastar intentos ni modificar su fase. */
-    void deferRecovery(UUID id, Instant nextAttempt);
-
     /**
      * Guarda eventId y cambio juntos; una repetición nunca reaplica los efectos confirmados.
      * Los hechos válidos desconocidos se marcan sin crear procesos ni conservarlos para replay.

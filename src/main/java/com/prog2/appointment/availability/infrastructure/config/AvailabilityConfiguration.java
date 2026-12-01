@@ -1,15 +1,12 @@
 package com.prog2.appointment.availability.infrastructure.config;
 
+import com.prog2.appointment.infrastructure.client.HttpTransport;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
-import org.springframework.http.client.reactive.ReactorClientHttpConnector;
-import org.springframework.web.reactive.function.client.WebClient;
-import io.netty.channel.ChannelOption;
-import reactor.netty.http.client.HttpClient;
 import com.prog2.appointment.availability.application.usecases.GetAvailabilityUseCaseImpl;
 import com.prog2.appointment.availability.domain.enums.AvailabilityFailure;
 import com.prog2.appointment.availability.domain.ports.in.GetAvailabilityUseCase;
@@ -64,11 +61,7 @@ public class AvailabilityConfiguration {
      * @return cliente GET sin redirects ni reintentos ocultos
      */
     public static AvailabilityHttpClient httpClient(URI baseUrl, Duration timeout, AvailabilityFailure unavailable) {
-        var transport = HttpClient.create().disableRetry(true).followRedirect(false)
-                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(timeout.toMillis()))
-                .responseTimeout(timeout);
-        var webClient = WebClient.builder().baseUrl(baseUrl.toString())
-                .clientConnector(new ReactorClientHttpConnector(transport)).build();
-        return new AvailabilityHttpClient(webClient, timeout.multipliedBy(2), unavailable);
+        return new AvailabilityHttpClient(HttpTransport.client(baseUrl, timeout), timeout.multipliedBy(2),
+                unavailable);
     }
 }

@@ -1,7 +1,7 @@
 package com.prog2.appointment.reservation.infrastructure.client.adapter;
 
+import com.prog2.appointment.infrastructure.client.HttpTransport;
 import lombok.RequiredArgsConstructor;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.prog2.appointment.integration.domain.ports.in.TechnicalAccessUseCase;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
 import com.prog2.appointment.reservation.domain.exception.ReservationGatewayException;
@@ -53,9 +53,7 @@ public final class WebClientReservationCancellationAdapter implements Reservatio
     private Mono<CancellationResponse> rejection(ClientResponse response, String token) {
         int status = response.statusCode().value();
         if (status == 401) access.rejectAccess(token);
-        return response.bodyToMono(Problem.class).onErrorReturn(new Problem(null))
-                .defaultIfEmpty(new Problem(null))
-                .flatMap(problem -> Mono.error(classify(status, problem.code())));
+        return HttpTransport.failure(response, WebClientReservationCancellationAdapter::classify);
     }
 
     private static ReservationGatewayException classify(int status, String code) {
@@ -75,6 +73,4 @@ public final class WebClientReservationCancellationAdapter implements Reservatio
         return new ReservationGatewayException(code, true, definitive);
     }
 
-    @JsonIgnoreProperties(ignoreUnknown = true)
-    private record Problem(String code) {}
 }

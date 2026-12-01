@@ -11,4 +11,7 @@ public interface CancelReservationUseCase {
      * @return resultado conocido e intención conservada; no implica cancelación completada
      */
     ReservationStatus cancel(long ownerId, UUID processId);
+
+    /** Retoma una intención persistida sin recibir una nueva petición del usuario. */
+    ReservationStatus recover(UUID processId);
 }

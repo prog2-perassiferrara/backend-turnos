@@ -9,12 +9,12 @@ import com.prog2.appointment.reservation.domain.enums.*;
 import com.prog2.appointment.reservation.domain.exception.ReservationStorageException;
 import com.prog2.appointment.reservation.domain.model.*;
 import com.prog2.appointment.reservation.domain.ports.in.RecoverReservationProcessesUseCase;
-import com.prog2.appointment.reservation.domain.ports.in.RecoverReservationCancellationsUseCase;
+import com.prog2.appointment.reservation.domain.ports.in.CancelReservationUseCase;
 import com.prog2.appointment.reservation.domain.ports.out.*;
 import com.prog2.appointment.reservation.infrastructure.messaging.ReservationActionParser;
 import com.prog2.appointment.reservation.infrastructure.messaging.PhoneSubmissionDispatcher;
 import com.prog2.appointment.reservation.infrastructure.persistence.adapter.JpaReservationProcessAdapter;
-import com.prog2.appointment.reservation.infrastructure.persistence.service.TransactionalReservationStore;
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import java.net.URI;
 import java.net.http.*;
 import java.sql.DriverManager;
@@ -59,13 +59,13 @@ class ReservationRecoveryIntegrationTests {
     private final JsonMapper json;
     private final JdbcTemplate jdbc;
     private final ReservationProcessRepository repository;
-    private final TransactionalReservationStore store;
+    private final AutowireCapableBeanFactory beans;
     private final RecoverReservationProcessesUseCase recover;
     private final ReservationExecutionGuard guard;
     private final ReservationActionParser parser;
     private final CommitFaultDataSource faults;
     private final RecoveryClock clock;
-    private final RecoverReservationCancellationsUseCase cancel;
+    private final CancelReservationUseCase cancel;
     private final PhoneSubmissionDispatcher phones;
     private final ThreadPoolTaskScheduler scheduler;
     private final CountingPublisher publisher;
@@ -73,13 +73,13 @@ class ReservationRecoveryIntegrationTests {
     private long owner;
 
     ReservationRecoveryIntegrationTests(@LocalServerPort int port, JsonMapper json, JdbcTemplate jdbc,
-            ReservationProcessRepository repository, TransactionalReservationStore store,
+            ReservationProcessRepository repository, AutowireCapableBeanFactory beans,
             RecoverReservationProcessesUseCase recover, ReservationExecutionGuard guard,
             ReservationActionParser parser, CommitFaultDataSource faults, RecoveryClock clock,
-            RecoverReservationCancellationsUseCase cancel, PhoneSubmissionDispatcher phones,
+            CancelReservationUseCase cancel, PhoneSubmissionDispatcher phones,
             ThreadPoolTaskScheduler scheduler, CountingPublisher publisher, AppointmentHoldGateway holds) {
         this.port = port; this.json = json; this.jdbc = jdbc; this.repository = repository;
-        this.store = store; this.recover = recover; this.guard = guard; this.parser = parser;
+        this.beans = beans; this.recover = recover; this.guard = guard; this.parser = parser;
         this.faults = faults; this.clock = clock;
         this.cancel = cancel; this.phones = phones; this.scheduler = scheduler; this.publisher = publisher; this.holds = holds;
     }
@@ -231,7 +231,7 @@ class ReservationRecoveryIntegrationTests {
             assertThat(repository.beginRecovery(process.id(), now, RETRY, COOLDOWN)).isPresent();
             now = now.plusSeconds(5);
         }
-        var restarted = new JpaReservationProcessAdapter(store);
+        var restarted = beans.createBean(JpaReservationProcessAdapter.class);
         assertThat(restarted.dueRecovery(NOW.plusSeconds(44), COOLDOWN, 10)).isEmpty();
         assertThat(restarted.beginRecovery(process.id(), NOW.plusSeconds(45), RETRY, COOLDOWN)).isPresent();
         assertThat(repository.find(process.id()).orElseThrow().writeId()).isEqualTo(process.writeId());

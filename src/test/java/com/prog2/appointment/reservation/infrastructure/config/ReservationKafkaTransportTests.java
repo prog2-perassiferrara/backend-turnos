@@ -89,11 +89,10 @@ class ReservationKafkaTransportTests {
     }
 
     @Test
-    void startsOnDemandAndCommitsReceivedAction() throws Exception {
+    void startsAutomaticallyAndCommitsReceivedAction() throws Exception {
         var container = registry.getListenerContainer(ReservationKafkaChannel.ID);
         assertNotNull(container);
-        assertFalse(container.isRunning());
-        channel.requestPreparation();
+        assertTrue(container.isRunning());
 
         var partition = new TopicPartition(ACTIONS, 0);
         await().pollInterval(Duration.ofMillis(50)).atMost(Duration.ofSeconds(10)).until(() -> {
@@ -167,7 +166,7 @@ class ReservationKafkaTransportTests {
 
         @Bean
         ReservationProperties reservationProperties() {
-            return new ReservationProperties(TIMEOUT, TIMEOUT, 3, TIMEOUT, TIMEOUT, TIMEOUT, TIMEOUT);
+            return new ReservationProperties(TIMEOUT, 3, TIMEOUT, TIMEOUT, TIMEOUT, TIMEOUT);
         }
 
         @Bean
@@ -190,11 +189,9 @@ class ReservationKafkaTransportTests {
 
         @Bean
         ReservationKafkaChannel listener(KafkaListenerEndpointRegistry registry,
-                ReceiveReservationActionUseCase receive, ReservationKafkaChannel.PhoneDestination destination,
-                ReservationProperties properties) {
+                ReceiveReservationActionUseCase receive) {
             return new ReservationKafkaChannel(registry, receive,
-                    new ReservationActionParser(JsonMapper.builder().build(), INTEGRATION_GROUP), properties,
-                    destination, ACTIONS);
+                    new ReservationActionParser(JsonMapper.builder().build(), INTEGRATION_GROUP), ACTIONS);
         }
     }
 }

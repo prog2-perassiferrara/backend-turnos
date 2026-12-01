@@ -44,7 +44,7 @@ class ReservationRecoveryTests {
             recovery(Instant now, CentralAppointmentGateway central) {
         return new RecoverReservationProcessesUseCaseImpl(
                 repository, central, start, guard,
-                mock(com.prog2.appointment.reservation.domain.ports.in.RecoverReservationCancellationsUseCase.class),
+                mock(com.prog2.appointment.reservation.domain.ports.in.CancelReservationUseCase.class),
                 Clock.fixed(now, ZoneOffset.UTC),
                 new ReservationRecoveryPolicy(Duration.ofSeconds(5),
                         Duration.ofSeconds(30), Duration.ofSeconds(30)));
