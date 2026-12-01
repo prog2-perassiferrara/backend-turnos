@@ -1,34 +1,13 @@
 package com.prog2.appointment.reservation.domain.ports.out;
 
-import java.util.Optional;
 import com.prog2.appointment.reservation.domain.model.HoldDetails;
-import com.prog2.appointment.reservation.domain.model.HoldOccupancy;
-import com.prog2.appointment.reservation.domain.model.ReservationSelection;
 import com.prog2.appointment.reservation.domain.model.ReservationProcess;
 
-/**
- * Efectos REST: un intento por llamada; jamás recibe JWT del usuario ni implementa un login propio.
- */
+/** Bloqueo temporal de una hora en cátedra. Cada llamada hace un solo intento. */
 public interface AppointmentHoldGateway {
-    /**
-     * @param process intención guardada
-     * @return hold creado con IDs/plazo centrales
-     */
+    /** @return identificadores y vencimiento asignados por cátedra */
     HoldDetails create(ReservationProcess process);
 
-    /**
-     * Consulta fresca después de una creación incierta; no filtra HELD por el reloj local.
-     *
-     * @param selection profesional, fecha y hora de la posición
-     * @return ocupación observada o vacío; no implica ausencia histórica del hold previo
-     * @throws com.prog2.appointment.reservation.domain.exception.ReservationGatewayException si no
-     *     se puede verificar la consulta
-     */
-    Optional<HoldOccupancy> findOccupancy(ReservationSelection selection);
-
-    /**
-     * @param process hold conocido e intención de confirmar guardada
-     * @return aceptación inicial validada
-     */
-    HoldDetails confirm(ReservationProcess process);
+    /** Confirma inicialmente el hold. Después cátedra pide el teléfono por Kafka. */
+    void confirm(ReservationProcess process);
 }

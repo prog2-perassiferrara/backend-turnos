@@ -3,19 +3,10 @@ package com.prog2.appointment.reservation.domain.model;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Proyección propia de una consulta; no contiene teléfono ni identificadores técnicos. */
-public record ReservationStatus(
-        ReservationProcess process,
-        UUID phoneRequestId,
-        boolean canSubmitPhone,
-        String warningCode) {
-    /** Vista del progreso durable local, sin consultar dependencias remotas. */
-    public static ReservationStatus local(
-            ReservationProcess process, PhoneSubmission phone, Instant now) {
-        return new ReservationStatus(
-                process,
-                phone == null ? null : phone.id(),
-                process.canSubmitPhone(now) && (phone == null || phone.closedAt() != null),
-                null);
+/** Vista propia de un proceso, sin teléfono ni identificadores de cátedra. */
+public record ReservationStatus(ReservationProcess process, UUID phoneRequestId, boolean canSubmitPhone) {
+    /** @param phone último teléfono enviado, o null */
+    public static ReservationStatus of(ReservationProcess process, PhoneSubmission phone, Instant now) {
+        return new ReservationStatus(process, phone == null ? null : phone.id(), process.canSubmitPhone(now));
     }
 }

@@ -25,6 +25,7 @@ replay y ciclos versionados de cancelación. El acceso técnico vigente incluye
 | Cancelación/abandono original | [SPEC](cancelacion-abandono/SPEC.md), [PLAN](cancelacion-abandono/PLAN.md), [TASKS](cancelacion-abandono/TASKS.md) |
 | Recuperación | [SPEC](recuperacion-procesos/SPEC.md), [PLAN](recuperacion-procesos/PLAN.md), [TASKS](recuperacion-procesos/TASKS.md) |
 | Simplificación, Etapas 1 a 6 | [SPEC](simplificacion-reservas/SPEC.md), [PLAN](simplificacion-reservas/PLAN.md), [TASKS](simplificacion-reservas/TASKS.md) |
+| Recorte de reservas | [SPEC](recortar-reservas/SPEC.md), [PLAN](recortar-reservas/PLAN.md), [TASKS](recortar-reservas/TASKS.md) |
 | OpenAPI, Swagger UI y timeout de integración | [SPEC](openapi-swagger/SPEC.md), [PLAN](openapi-swagger/PLAN.md), [TASKS](openapi-swagger/TASKS.md) |
 
 Se conservan resultados y revisiones originales; nombres de logs o ensayos temporales

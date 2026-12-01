@@ -1,96 +1,54 @@
 package com.prog2.appointment.reservation.application.usecases;
 
-import lombok.RequiredArgsConstructor;
-import com.prog2.appointment.reservation.application.exception.ReservationOperationException;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
-import com.prog2.appointment.reservation.domain.enums.ReservationPhase;
+import com.prog2.appointment.reservation.domain.exception.ReservationConflictException;
 import com.prog2.appointment.reservation.domain.exception.ReservationGatewayException;
-import com.prog2.appointment.reservation.domain.exception.ReservationStorageException;
 import com.prog2.appointment.reservation.domain.model.ReservationProcess;
-import com.prog2.appointment.reservation.domain.model.ReservationRecoveryPolicy;
 import com.prog2.appointment.reservation.domain.ports.in.RecoverReservationProcessesUseCase;
-import com.prog2.appointment.reservation.domain.ports.in.StartReservationUseCase;
 import com.prog2.appointment.reservation.domain.ports.out.CentralAppointmentGateway;
-import com.prog2.appointment.reservation.application.service.ReservationExecutionGuard;
 import com.prog2.appointment.reservation.domain.ports.out.ReservationProcessRepository;
-import com.prog2.appointment.reservation.domain.ports.in.CancelReservationUseCase;
 import java.time.Clock;
-import java.time.Instant;
-import java.util.UUID;
+import java.time.Duration;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
 
-/** Reutiliza los avances autorizados; cada lote es acotado y cada revisión conserva su próxima fecha. */
+/**
+ * Pone al día los pendientes sin cambios recientes, por ejemplo después de un reinicio o de perder un
+ * evento. Solo consulta a cátedra: nunca repite un POST. Si cátedra no responde, se reintenta en la
+ * próxima vuelta sin cerrar el proceso.
+ */
+@Slf4j
+@Component
 @RequiredArgsConstructor
-public final class RecoverReservationProcessesUseCaseImpl implements RecoverReservationProcessesUseCase {
-    private static final System.Logger LOG = System.getLogger(RecoverReservationProcessesUseCaseImpl.class.getName());
+public class RecoverReservationProcessesUseCaseImpl implements RecoverReservationProcessesUseCase {
+    /** Supera lo que puede tardar un inicio normal, para no intervenir mientras está en curso. */
+    private static final Duration QUIET_TIME = Duration.ofSeconds(30);
     private final ReservationProcessRepository repository;
     private final CentralAppointmentGateway central;
-    private final StartReservationUseCase start;
-    private final ReservationExecutionGuard guard;
-    private final CancelReservationUseCase cancellations;
     private final Clock clock;
-    private final ReservationRecoveryPolicy policy;
 
     @Override
-    // Cada excepción expone failure() en su propio tipo; un multicatch pierde ese contrato.
-    @SuppressWarnings("java:S2147")
-    public void recoverDue() {
-        for (var id : repository.dueRecovery(clock.instant(), policy.initialDelay(), 10)) {
-            if (Thread.currentThread().isInterrupted()) return;
+    public void recoverPending() {
+        for (var process : repository.findStale(clock.instant().minus(QUIET_TIME))) {
             try {
-                recover(id);
-            } catch (ReservationGatewayException failure) {
-                pending(id, failure.failure());
-            } catch (ReservationOperationException failure) {
-                pending(id, failure.failure());
-            } catch (ReservationStorageException _) {
-                pending(id, ReservationFailure.STORAGE_UNAVAILABLE);
+                recover(process);
+            } catch (ReservationGatewayException | ReservationConflictException failure) {
+                log.warn("Process {} not recovered yet: {}", process.id(), failure.getMessage());
             }
         }
     }
 
-    private static void pending(UUID id, ReservationFailure code) {
-        LOG.log(System.Logger.Level.WARNING, "Reservation recovery pending: process={0}, code={1}", id, code);
-    }
-
-    private void recover(UUID id) {
-        if (repository.find(id).orElseThrow(ReservationStorageException::new).cancellation() != null) {
-            cancellations.recover(id);
+    private void recover(ReservationProcess process) {
+        var now = clock.instant();
+        if (process.hold() == null) {
+            // Se guardó la intención pero no los IDs del hold: no hay con qué consultarlo.
+            repository.update(process.id(),
+                    current -> current.fail(ReservationFailure.HOLD_CREATION_UNCERTAIN, now));
             return;
         }
-        var acquired = guard.tryAcquire(id);
-        if (acquired.isEmpty()) return;
-        boolean resume = false;
-        try (var _ = acquired.orElseThrow()) {
-            var now = clock.instant();
-            var claimed = repository.beginRecovery(
-                    id, now, policy.retryDelay(), policy.initialDelay());
-            if (claimed.isEmpty()) return;
-            var process = claimed.orElseThrow();
-            if (process.cancellation() != null) {
-                // Una intención recién llegada se delegará en el siguiente ciclo, fuera de este guard.
-                return;
-            } else if (process.hold() == null) {
-                repository.update(id, value -> value.abandonHoldAttempt(
-                        ReservationFailure.HOLD_CREATION_UNCERTAIN.name(), now));
-            } else if (process.phase() == ReservationPhase.HELD) {
-                if (!now.isBefore(process.hold().expiresAt()))
-                    repository.update(id, value -> value.expireUnconfirmedHold(now));
-                else resume = true;
-            } else if (shouldVerify(process, now)) {
-                central.find(process).filter(value -> value.belongsTo(process))
-                        .ifPresent(value -> repository.reconcile(id, value, clock.instant()));
-            }
-        }
-        // La continuación obtiene su propio scope y vuelve a leer: no anidar ni pasar permisos viejos.
-        if (resume) start.resumeKnownHold(id);
-    }
-
-    private boolean shouldVerify(ReservationProcess process, Instant now) {
-        if (!now.isBefore(process.hold().expiresAt())) return true;
-        if (process.phase() == ReservationPhase.PHONE_QUEUED) return false;
-        if (process.phase() != ReservationPhase.WAITING_FOR_RESULT) return true;
-        var phone = repository.latestPhone(process.id());
-        return phone.isEmpty() || phone.get().publishedAt() == null
-                || !now.isBefore(phone.get().publishedAt().plus(policy.verificationDelay()));
+        var evidence = central.find(process);
+        repository.update(process.id(), current ->
+                evidence.map(value -> current.reconcile(value, now)).orElse(current).expireIfOverdue(now));
     }
 }

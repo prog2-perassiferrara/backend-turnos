@@ -1,8 +1,6 @@
 package com.prog2.appointment.reservation.infrastructure.client.adapter;
 
-import lombok.RequiredArgsConstructor;
-import com.prog2.appointment.reservation.domain.model.ProfessionalName;
-
+import com.prog2.appointment.infrastructure.client.HttpTransport;
 import com.prog2.appointment.integration.domain.ports.in.TechnicalAccessUseCase;
 import com.prog2.appointment.reservation.domain.enums.CentralAppointmentState;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
@@ -11,124 +9,92 @@ import com.prog2.appointment.reservation.domain.model.CentralAppointment;
 import com.prog2.appointment.reservation.domain.model.ReservationProcess;
 import com.prog2.appointment.reservation.domain.model.ReservationSelection;
 import com.prog2.appointment.reservation.domain.ports.out.CentralAppointmentGateway;
+import com.prog2.appointment.reservation.infrastructure.client.dto.CancellationResponse;
 import com.prog2.appointment.reservation.infrastructure.client.dto.CentralAppointmentResponse;
-
+import java.time.Duration;
+import java.util.Optional;
+import java.util.stream.Stream;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.client.WebClient;
 
-import reactor.core.publisher.Mono;
-
-import java.time.Duration;
-import java.util.Optional;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Arrays;
-
-/** Busca evidencia exacta en páginas válidas; no certifica el historial posterior a la coincidencia. */
+/** Consulta y cancela reservas en cátedra. No usa filtros de fecha porque hoy responden 500. */
 @RequiredArgsConstructor
-public final class WebClientCentralAppointmentAdapter implements CentralAppointmentGateway {
+public class WebClientCentralAppointmentAdapter implements CentralAppointmentGateway {
+    private static final int PAGE_SIZE = 100;
+    private static final int MAX_PAGES = 5;
     private final WebClient client;
     private final TechnicalAccessUseCase access;
     private final Duration timeout;
 
     @Override
     public Optional<CentralAppointment> find(ReservationProcess process) {
-        var matches = new HashMap<String, CentralAppointment>();
-        Long expectedTotal = null;
-        long deadline = System.nanoTime() + timeout.multipliedBy(2).toNanos();
         try {
-            String token = access.getAccess().token().value();
-            String patient = process.patient().externalPatientId();
-            for (int page = 0; page < 3; page++) {
-                var result = page(patient, page, token, deadline);
-                if (result == null) return Optional.empty();
-                long total = Long.parseLong(result.total());
-                if (!validPage(result, page, total, expectedTotal)) return Optional.empty();
-                for (var item : result.rows()) {
-                    if (item == null || !patient.equals(item.externalPatientId())) return Optional.empty();
-                    var candidate = appointment(item);
-                    if (candidate == null) return Optional.empty();
-                    var previous = matches.putIfAbsent(candidate.centralProcessId(), candidate);
-                    if (previous != null && !previous.equals(candidate)) return Optional.empty();
-                }
-                expectedTotal = total;
-                var match = matches.values().stream().filter(value -> value.belongsTo(process)).findFirst();
-                if (match.isPresent() || !result.hasNext()) return match;
+            var token = access.getAccess().token().value();
+            for (int page = 0; page < MAX_PAGES; page++) {
+                var rows = readPage(process.patient().externalPatientId(), page, token);
+                var match = Stream.of(rows)
+                        .filter(row -> process.hold().centralProcessId().equals(row.reservationProcessId()))
+                        .findFirst();
+                if (match.isPresent()) return match.map(WebClientCentralAppointmentAdapter::toDomain);
+                if (rows.length < PAGE_SIZE) return Optional.empty();
             }
-            return Optional.empty();
-        } catch (IllegalArgumentException _) {
-            return Optional.empty();
         } catch (RuntimeException _) {
             throw unavailable();
         }
+        // Quedaron páginas sin leer: no se puede afirmar que la reserva no exista.
+        throw unavailable();
     }
 
-    private static boolean validPage(PageResult result, int page, long total, Long expectedTotal) {
-        int received = result.rows().size();
-        long consumed = (long) page * 100 + received;
-        return total >= consumed
-                && received <= 100
-                && total >= 0
-                && (expectedTotal == null || total == expectedTotal)
-                && result.hasNext() == (consumed < total)
-                && (!result.hasNext() || received == 100);
-    }
-
-    private PageResult page(String patient, int page, String token, long deadline) {
-        long remaining = deadline - System.nanoTime();
-        if (remaining <= 0) throw unavailable();
-        // La siguiente URL se construye localmente: nunca seguir hosts proporcionados en Link.
+    private CentralAppointmentResponse[] readPage(String patient, int page, String token) {
         return client.get()
-                .uri(builder ->
-                        builder.path("/api/appointments")
-                                .queryParam("externalPatientId", patient)
-                                .queryParam("page", page)
-                                .queryParam("size", 100)
-                                .build())
+                .uri(uri -> uri.path("/api/appointments").queryParam("externalPatientId", patient)
+                        .queryParam("page", page).queryParam("size", PAGE_SIZE).build())
                 .headers(headers -> headers.setBearerAuth(token))
-                .accept(MediaType.APPLICATION_JSON)
-                .exchangeToMono(result -> {
-                    if (result.statusCode().value() == 200) {
-                        String total = result.headers().asHttpHeaders().getFirst("X-Total-Count");
-                        String links = result.headers().asHttpHeaders().getFirst("Link");
-                        return result.bodyToMono(CentralAppointmentResponse[].class)
-                                .map(rows -> new PageResult(Arrays.asList(rows), total, links));
-                    }
-                    if (result.statusCode().value() == 401) access.rejectAccess(token);
-                    return result.releaseBody().then(Mono.error(unavailable()));
-                })
-                .block(Duration.ofNanos(remaining));
+                .exchangeToMono(response -> response.statusCode().value() == 200
+                        ? response.bodyToMono(CentralAppointmentResponse[].class)
+                        : HttpTransport.<CentralAppointmentResponse[]>failure(response, (status, _) -> {
+                            if (status == 401) access.rejectAccess(token);
+                            return unavailable();
+                        }))
+                .blockOptional(timeout.multipliedBy(2)).orElseThrow();
     }
 
-    private record PageResult(List<CentralAppointmentResponse> rows, String total, String links) {
-        boolean hasNext() {
-            return links != null && (links.contains("rel=\"next\"") || links.contains("rel=next"));
-        }
+    private static CentralAppointment toDomain(CentralAppointmentResponse row) {
+        return new CentralAppointment(row.reservationProcessId(), row.externalPatientId(),
+                new ReservationSelection(row.professionalId(), row.appointmentDate(), row.startTime()),
+                row.reservationId(), CentralAppointmentState.valueOf(row.status()));
     }
 
-    private static CentralAppointment appointment(CentralAppointmentResponse item) {
-        if (item.professionalId() == null
-                || item.appointmentDate() == null
-                || item.startTime() == null
-                || item.reservationId() == null
-                || item.status() == null) return null;
+    @Override
+    public void cancel(ReservationProcess process) {
+        var processId = process.hold().centralProcessId();
         try {
-            return new CentralAppointment(
-                    item.reservationProcessId(),
-                    item.externalPatientId(),
-                    new ReservationSelection(
-                            item.professionalId(), item.appointmentDate(), item.startTime()),
-                    item.reservationId(),
-                    CentralAppointmentState.valueOf(item.status()),
-                    ProfessionalName.from(
-                            item.professionalFirstName(), item.professionalLastName()));
-        } catch (IllegalArgumentException _) {
-            return null;
+            var token = access.getAccess().token().value();
+            var result = client.post().uri("/api/appointments/{id}/cancel", processId)
+                    .headers(headers -> headers.setBearerAuth(token))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .exchangeToMono(response -> response.statusCode().value() == 200
+                            ? response.bodyToMono(CancellationResponse.class)
+                            : HttpTransport.<CancellationResponse>failure(response, (status, _) -> {
+                                if (status == 401) access.rejectAccess(token);
+                                boolean rejected = status >= 400 && status < 500;
+                                return new ReservationGatewayException(rejected
+                                        ? ReservationFailure.CANCELLATION_REJECTED
+                                        : ReservationFailure.CANCELLATION_UNCERTAIN, rejected);
+                            }))
+                    .block(timeout.multipliedBy(2));
+            if (result != null && "CANCELLED".equals(result.status())
+                    && processId.equals(result.reservationProcessId())) return;
+        } catch (ReservationGatewayException failure) {
+            throw failure;
+        } catch (RuntimeException _) {
+            // Timeout, corte o acceso técnico no disponible: el resultado no se conoce.
         }
+        throw new ReservationGatewayException(ReservationFailure.CANCELLATION_UNCERTAIN, false);
     }
 
     private static ReservationGatewayException unavailable() {
-        return new ReservationGatewayException(
-                ReservationFailure.APPOINTMENT_STATUS_UNAVAILABLE, false, false);
+        return new ReservationGatewayException(ReservationFailure.APPOINTMENT_STATUS_UNAVAILABLE, false);
     }
 }

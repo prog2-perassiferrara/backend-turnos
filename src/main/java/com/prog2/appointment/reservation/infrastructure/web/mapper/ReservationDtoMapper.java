@@ -45,11 +45,7 @@ public final class ReservationDtoMapper {
 
     public ReservationProcessResponse toResponse(ReservationProcess process) {
         return toResponse(
-                new ReservationStatus(
-                        process,
-                        null,
-                        false,
-                        null));
+                new ReservationStatus(process, null, false));
     }
 
     public ReservationProcessResponse toResponse(ReservationStatus status) {
@@ -67,16 +63,9 @@ public final class ReservationDtoMapper {
                         ? null
                         : "PHONE_NUMBER",
                 status.canSubmitPhone(),
-                status.warningCode(),
+                null,
                 process.professionalName() == null ? null : process.professionalName().firstName(),
                 process.professionalName() == null ? null : process.professionalName().lastName(),
-                cancellation(process));
+                null);
     }
-    private ReservationProcessResponse.CancellationView cancellation(ReservationProcess process) {
-        var progress = process.cancellation();
-        if (progress == null) return null;
-        return new ReservationProcessResponse.CancellationView(progress.name(),
-                progress == com.prog2.appointment.reservation.domain.enums.CancellationState.RETRY_REQUIRED);
-    }
-
 }

@@ -119,7 +119,7 @@ class OpenApiHttpTests {
         assertThat(responseCodes(paths, "/api/reservation-processes/{processId}/phone", "post"))
                 .contains("200", "202", "400", "401", "403", "404", "409", "503");
         assertThat(responseCodes(paths, "/api/reservation-processes/{processId}/cancel", "post"))
-                .contains("200", "202", "401", "403", "404", "409", "503");
+                .contains("200", "401", "403", "404", "409", "503");
     }
 
     @Test
@@ -145,7 +145,7 @@ class OpenApiHttpTests {
         JsonNode schemas = document().path("components").path("schemas");
         assertThat(schemas.path("ApiProblem").path("properties").propertyNames())
                 .containsExactlyInAnyOrder("type", "title", "status", "code", "instance",
-                        "processId", "recheckAt", "fieldErrors");
+                        "processId", "fieldErrors");
         assertThat(schemas.path("AuthenticationResponse").path("properties").propertyNames())
                 .containsExactly("id_token");
         assertThat(schemas.path("ReservationProcessResponse").path("properties").propertyNames())

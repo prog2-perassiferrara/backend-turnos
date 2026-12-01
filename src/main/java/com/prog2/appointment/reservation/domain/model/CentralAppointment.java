@@ -4,14 +4,13 @@ import com.prog2.appointment.reservation.domain.enums.CentralAppointmentState;
 
 import java.util.Objects;
 
-/** Evidencia REST de una reserva; su ausencia no demuestra cierre ni liberación. */
+/** Reserva informada por la consulta REST de cátedra. */
 public record CentralAppointment(
         String centralProcessId,
         String externalPatientId,
         ReservationSelection selection,
         long reservationId,
-        CentralAppointmentState state,
-        ProfessionalName professionalName) {
+        CentralAppointmentState state) {
     public CentralAppointment {
         if (!HoldDetails.identifier(centralProcessId)
                 || !HoldDetails.identifier(externalPatientId)

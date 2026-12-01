@@ -52,11 +52,8 @@ Dominio no depende de Spring, JPA, HTTP ni Kafka. Aplicación coordina por puert
 los adaptadores componen las lecturas públicas entre slices. DTO REST, Entity JPA
 y dominio están separados por mappers. `@Component` e inyección por constructor
 resuelven colaboradores triviales. `@Configuration` conserva clientes, relojes y
-objetos que necesitan parámetros. `ReservationTransactions` abre las unidades
-SQL con `@Transactional`. `JpaReservationProcessAdapter` recibe el resultado tras
-el commit y traduce sus fallos. Las llamadas HTTP ocurren fuera de la transacción.
-Spring inicia el listener Kafka al arrancar y el caso de uso comprueba su
-asignación antes de solicitar el hold.
+objetos que necesitan parámetros. Las escrituras usan `@Transactional` y las llamadas
+HTTP o Kafka ocurren fuera de la transacción.
 
 ## Modelo de datos de Turnos
 
@@ -91,10 +88,7 @@ erDiagram
         timestamp expires_at
         varchar request_event_id
         bigint reservation_id
-        varchar cancellation_status
         bigint version
-        varchar write_id
-        timestamp recovery_next_attempt_at
         timestamp closed_at
         bigint active_owner_id UK
     }
@@ -107,9 +101,6 @@ erDiagram
         timestamp expires_at
         timestamp published_at
         timestamp closed_at
-        int cycle_attempt
-        timestamp next_attempt_at
-        bigint version
     }
     reservation_processed_event {
         varchar event_id PK
@@ -124,108 +115,82 @@ central se deriva como `user-<ownerId>`. `active_owner_id`, generado a partir de
 permite solo un envío telefónico activo por proceso. `reservation_processed_event`
 contiene únicamente `event_id`, sin payload ni FK a un proceso.
 
-Flyway es el único autor del esquema; Hibernate valida. Se conservan V2 a V12:
+Flyway es el único autor del esquema; Hibernate valida. Se conservan V2 a V13:
 usuarios, procesos, outbox, nombres históricos, cancelación y recuperación, seguidos
 de las simplificaciones. V1 es una sonda **solo de tests**, no una migración productiva.
 V11 conserva todos los IDs históricos antes de retirar el inbox anterior. No editar
-migraciones aplicadas. Las pruebas conservan escenarios sobre esquemas anteriores.
+migraciones aplicadas. V13 no borra columnas: las que dejaron de usarse quedan opcionales.
 
-## Flujo y FSM actuales
+## Flujo y fases
 
-Seleccionar horario → validar cuenta, agenda, ocupación y canal Kafka → persistir
-intención → crear hold → persistir IDs y checkpoint → confirmar por REST → esperar
-solicitud de teléfono → guardar respuesta y outbox atómicamente → publicar → recibir
-resultado. Cada paso consulta el estado durable; una aceptación REST o ACK Kafka
-no equivale a confirmación funcional.
+```mermaid
+stateDiagram-v2
+    [*] --> HOLD_PENDING: guardar intención
+    HOLD_PENDING --> HELD: hold creado
+    HOLD_PENDING --> FAILED: rechazo o respuesta perdida
+    HELD --> WAITING_FOR_REQUEST: confirmación aceptada
+    HELD --> WAITING_FOR_PHONE: Kafka llegó antes que REST
+    WAITING_FOR_REQUEST --> WAITING_FOR_PHONE: AdditionalInformationRequested
+    WAITING_FOR_PHONE --> PHONE_QUEUED: teléfono guardado
+    PHONE_QUEUED --> WAITING_FOR_RESULT: ACK de Kafka
+    WAITING_FOR_RESULT --> WAITING_FOR_PHONE: AdditionalInformationRejected
+    WAITING_FOR_RESULT --> CONFIRMED: AppointmentConfirmed
+    WAITING_FOR_RESULT --> EXPIRED: AppointmentProcessExpired
+    WAITING_FOR_RESULT --> FAILED: AppointmentProcessInvalid
+    CONFIRMED --> CANCELLED: cancelación
+```
 
-| Fase | Significado durable |
-| --- | --- |
-| `HOLD_PENDING` | Intención de creación sin IDs reconocidos; recovery no repite el POST. |
-| `HELD` | Hold conocido, sin checkpoint de confirmación inicial. |
-| `CONFIRMATION_PENDING` | Checkpoint previo al POST; sin aceptación reconocida, requiere reconciliar. |
-| `WAITING_FOR_REQUEST` | Aceptación inicial conocida, falta la solicitud Kafka de teléfono. |
-| `WAITING_FOR_PHONE` | Solicitud correlacionada; permite responder dentro del plazo. |
-| `PHONE_QUEUED` | Respuesta conservada en outbox, sin ACK de publicación reconocido. |
-| `WAITING_FOR_RESULT` | ACK conocido, falta resultado funcional. |
-| `RECONCILIATION_REQUIRED` | Evidencia incompatible o cierre de ventana sin resultado acreditado. |
-| `FAILED` | Fallo central/definitivo o archivo local de creación sin IDs; este último no libera un hold central. |
-| `EXPIRED` | Expiración acreditada, o hold conocido vencido que consta no confirmado inicialmente. |
-| `CONFIRMED` | Reserva confirmada; libera el pendiente local y permite cancelación propia. |
-| `CANCELLED` | Cancelación central acreditada. |
-
-Un rechazo de teléfono vuelve a `WAITING_FOR_PHONE` con solicitud y vencimiento
-originales. Resultados tardíos no reabren cierres; `CONFIRMED → CANCELLED` es la
-cancelación autorizada, no una reapertura. No existe abandono funcional ni compensación
-automática al salir de la pantalla.
+El diagrama muestra el recorrido principal. Un resultado o un vencimiento puede llegar
+en cualquier fase pendiente con hold. Un estado final no se reabre. Solo una reserva
+`CONFIRMED` puede pasar a `CANCELLED`.
 
 ## Atomicidad, concurrencia e idempotencia
 
-- `@Version`, transiciones SQL condicionales, unicidad y `writeId` protegen progreso
-  y permisos de ejecución. El guard por UUID evita solapamientos en esta instancia;
-  no se promete un lock distribuido. Un resultado tardío no puede terminar el intento ajeno.
-- Un error al confirmar el checkpoint JDBC impide disparar el nuevo efecto externo.
-  No se rescata como éxito: recovery relee lo que realmente quedó persistido y
-  reconcilia cuando el checkpoint no permite saber si hubo POST. Un fallo al guardar
-  el resultado tampoco deshace el POST ya enviado; exige reconciliarlo. No se asume rollback.
-- Kafka es at-least-once: registrar `eventId` y modificar proceso/outbox confirma o
-  revierte en la misma transacción. El ACK del offset ocurre después de persistir.
-  Crash antes del commit: redelivery aplica. Crash después del commit y antes del
-  ACK: redelivery deduplica. Reutilizar un ID con otro contenido conserva el primer efecto.
-- Los IDs del hold/proceso ya están persistidos antes de confirmar por REST. Por eso
-  una solicitud Kafka adelantada a esa respuesta puede aplicarse sin diferirla.
-  Un evento válido para proceso desconocido se ignora y deduplica definitivamente;
-  no importa reservas ni conserva payload para replay. Mensajes inválidos no cambian estado.
-  Una cancelación con un ID distinto del ya registrado conserva la reserva.
-- El outbox guarda UUID del envío como `eventId`, contenido, destino lógico y plazo.
-  Republicar conserva esos valores. El ACK solo registra publicación; el rechazo
-  permite otra respuesta con UUID nuevo. Evento final y cierre de outbox son atómicos.
-  Su publicador procesa hasta diez envíos, con tres intentos por ciclo y pausa antes
-  del siguiente; conserva contador/fecha tras reiniciar y no publica después de `expiresAt`.
+- **Un pendiente por usuario.** Lo garantiza el índice único de `active_owner_id`. El
+  `requestId` es la clave primaria: repetir el pedido devuelve lo guardado sin otro POST.
+- **Escrituras simultáneas.** Cada cambio lee la fila, aplica la transición y la guarda en
+  una transacción corta. `@Version` rechaza la escritura si otra modificó la fila. Durante
+  el inicio se devuelve el estado que guardó el evento de Kafka, que es más nuevo.
+- **Eventos repetidos.** El `eventId` y el cambio se guardan juntos. El offset se confirma
+  después. Si Turnos cae antes de confirmarlo, Kafka entrega otra vez y el `eventId` evita
+  repetir el efecto. Un evento de un proceso desconocido se registra y se ignora.
+- **Evento que no se pudo guardar.** Se reintenta tres veces y después se detiene el listener
+  sin confirmar el offset. La tarea de recuperación lo inicia otra vez.
+- **Teléfono (outbox).** La respuesta y el paso a `PHONE_QUEUED` se guardan juntos. Una tarea
+  publica lo que no tiene `published_at`. El `requestId` del envío es el `eventId`, por lo que
+  publicarlo dos veces no tiene efecto en cátedra. El límite de los intentos es `expiresAt`.
 
-## Recovery, cancelación y límites operativos
+## Recuperación, cancelación y límites operativos
 
-El caso de uso de cancelación registra la intención autenticada y también permite
-retomarla desde el recuperador. En SQL, inicio, teléfono, eventos y cancelación
-usan la misma escritura de transiciones sobre la entidad. El cierre de un envío
-de teléfono se confirma en la misma transacción cuando corresponde.
+| Situación | Resultado |
+| --- | --- |
+| Se pierde la respuesta del hold | `FAILED`. No hay IDs para consultarlo. El usuario vuelve a ver la disponibilidad, que muestra la hora ocupada hasta que cátedra la libere. |
+| Se pierde la respuesta de la confirmación | Sigue en `HELD`. Lo resuelven el pedido de teléfono o la consulta REST. |
+| Turnos cae antes de guardar los IDs del hold | La recuperación cierra la intención a los 30 s. |
+| Turnos cae después de guardar el hold | La recuperación consulta cátedra. Si no hubo confirmación, vence. |
+| Se pierde un evento de resultado | La recuperación consulta `GET /api/appointments`. |
+| Pasa `expiresAt` sin resultado | Un minuto después, si cátedra responde y no informa un cierre, queda `EXPIRED`. |
+| Cátedra no responde | El proceso no cambia y se revisa en la próxima vuelta. |
+| Se pierde la respuesta de la cancelación | Sigue `CONFIRMED`. Puede repetirse, o llegar `AppointmentCancelled`. |
 
-Recovery periódico procesa lotes de hasta diez y conserva la próxima revisión SQL.
-Puede confirmar un `HELD` vigente solo con permiso durable y sin intento anterior.
-Los checkpoints inciertos se consultan por REST antes de repetir efectos. Un plazo
-vencido no resuelve por sí solo una confirmación incierta; las lecturas continúan
-espaciadas hasta evidencia central, sin nuevos teléfonos ni confirmaciones.
+La recuperación revisa hasta 50 pendientes sin cambios durante 30 s. Solo consulta: nunca
+repite un POST. La consulta filtra por paciente, sin fechas, y recorre hasta cinco páginas
+de 100. Si quedan páginas sin leer, no se afirma que la reserva no exista.
 
-Si se perdió la creación sin IDs, el intento puede archivarse localmente. Una nueva
-creación exige consultar ocupaciones: HELD obliga esperar su `expiresAt` y reconsultar,
-CONFIRMED bloquea y la ausencia permite un único POST adicional sujeto a 409. La
-consulta reutiliza el cliente de ocupaciones de Disponibilidad. No se asume
-propiedad del hold observado ni se cuentan diez minutos desde el timeout.
-
-Cancelar exige propietario y reserva confirmada. Se persiste intención `PENDING`,
-se consulta evidencia y se permiten hasta tres POST por ejecución. Tras timeout se
-reconcilia antes de repetir. `RETRY_REQUIRED` detiene POST automáticos y permite retry
-explícito por el mismo endpoint; recovery todavía puede detectar `CANCELLED`.
-**No hay presupuesto durable exacto entre reinicios**: una intención recuperada puede
-disponer de hasta tres intentos nuevos, siempre con consulta previa. La idempotencia
-central de cancelar una ya cancelada no autoriza a repetir a ciegas.
-
-`find` consulta por paciente propio sin filtros de fecha, con hasta **tres páginas
-de 100** y plazo total compartido. Devuelve una coincidencia exacta desde una página
-válida; no certifica el historial posterior. Si no encuentra dentro del límite,
-el resultado es **inconcluso**, no prueba inexistencia o liberación. Esto limita la
-recuperación automática de reservas fuera de ese recorrido.
+La cancelación comprueba dueño y estado, la realiza en cátedra y después la guarda. No se
+conserva una intención aparte porque cancelar una reserva ya cancelada devuelve el mismo
+resultado (anexo §12). Un `HELD` sin confirmar ocupa el pendiente del usuario hasta vencer.
 
 Registro/login y GET/List propios funcionan sin proveedores remotos, con MySQL y
-configuración local válidos. Nuevas reservas exigen Catálogo vigente y una partición asignada en el topic de
-acciones. El publicador del outbox comprueba el topic de teléfono antes de enviar.
+configuración local válidos. Nuevas reservas exigen Catálogo vigente. Kafka puede estar
+caído al iniciar: el pedido de teléfono queda en el topic hasta que Turnos lo lea.
 Un acceso técnico ya adquirido puede usarse durante una caída de Catálogo.
 Health `UP` indica salud técnica. La adquisición inicial obtiene el JWT desde Catálogo
 y valida la configuración de cátedra, con hasta tres intentos ante fallos recuperables.
 Cada GET conserva sus límites de conexión, lectura y duración total (5 s, 5 s y 10 s por defecto).
 
 Spring Boot toma brokers, grupo y topics asignados del entorno. Turnos activa el
-`@KafkaListener` al arrancar y puede solicitar su activación desde el inicio de una
-reserva o la tarea de recuperación. `KafkaTemplate` publica los teléfonos del outbox.
+`@KafkaListener` al arrancar y lo reinicia desde la tarea de recuperación si se detuvo. `KafkaTemplate` publica los teléfonos del outbox.
 
 Si falta acceso por un fallo transitorio, vencimiento o 401 central, `getAccess` puede
 disparar un único intento en segundo plano, con al menos 5 s entre ciclos. El solicitante recibe

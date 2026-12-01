@@ -17,14 +17,6 @@ public record HoldDetails(String holdId, String centralProcessId, Instant expire
     }
 
     /**
-     * @param value vencimiento central, que puede contener nanosegundos
-     * @return si representa el mismo microsegundo conservado; null o un plazo diferente no coinciden
-     */
-    public boolean expiresAtMatches(Instant value) {
-        return value != null && expiresAt.equals(value.truncatedTo(ChronoUnit.MICROS));
-    }
-
-    /**
      * @return si el identificador puede conservarse sin truncamiento
      */
     public static boolean identifier(String value) {

@@ -1,52 +1,16 @@
 package com.prog2.appointment.reservation;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import com.prog2.appointment.integration.TestIntegrationSupport;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
 import com.prog2.appointment.reservation.domain.enums.ReservationPhase;
-import com.prog2.appointment.reservation.domain.model.ReservationPatient;
+import com.prog2.appointment.reservation.domain.exception.ReservationConflictException;
 import com.prog2.appointment.reservation.domain.model.ReservationProcess;
-import com.prog2.appointment.reservation.domain.model.StartReservationRequest;
+import com.prog2.appointment.reservation.domain.ports.in.RecoverReservationProcessesUseCase;
 import com.prog2.appointment.reservation.domain.ports.out.ReservationProcessRepository;
-import com.prog2.appointment.reservation.infrastructure.messaging.ReservationKafkaChannel;
-import com.prog2.appointment.reservation.infrastructure.messaging.ReservationActionParser;
-import com.prog2.appointment.reservation.infrastructure.scheduling.ReservationRecoveryDispatcher;
-import com.prog2.appointment.user.domain.ports.in.GetUserProfileUseCase;
-
-import org.apache.kafka.clients.admin.Admin;
-import org.apache.kafka.clients.admin.NewTopic;
-import org.apache.kafka.clients.producer.KafkaProducer;
-import org.apache.kafka.clients.producer.ProducerRecord;
-import org.apache.kafka.common.TopicPartition;
-import org.apache.kafka.common.serialization.StringSerializer;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.Primary;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.test.annotation.DirtiesContext;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.test.context.TestConstructor;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
-
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -57,808 +21,541 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.StringDeserializer;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestConstructor;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.kafka.KafkaContainer;
+import org.testcontainers.mysql.MySQLContainer;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
-/**
- * Integración observable con SQL/broker reales descartables, HTTP ficticio y autenticación
- * productiva.
- */
+/** Recorridos completos por HTTP con MySQL y Kafka reales descartables. Catálogo y cátedra son ficticios. */
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Import(ReservationIntegrationTests.Settings.class)
+@Import(ReservationIntegrationTests.FixedClock.class)
 @TestConstructor(autowireMode = TestConstructor.AutowireMode.ALL)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
-@ExtendWith(OutputCaptureExtension.class)
-@Timeout(45)
+@Timeout(60)
 class ReservationIntegrationTests {
     @Container
-    static final org.testcontainers.mysql.MySQLContainer MYSQL =
-            new org.testcontainers.mysql.MySQLContainer("mysql:8.4.8")
-                    .withDatabaseName("reservation_test")
-                    .withUsername("reservation_test")
-                    .withPassword("fictional-database");
+    static final MySQLContainer MYSQL = new MySQLContainer("mysql:8.4.8").withPassword("fictional-database");
 
     @Container
-    static final org.testcontainers.kafka.KafkaContainer KAFKA =
-            new org.testcontainers.kafka.KafkaContainer("apache/kafka-native:3.8.0");
+    static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka-native:3.8.0");
 
-    static final ReservationTestSupport PROVIDERS =
-            new ReservationTestSupport(KAFKA::getBootstrapServers);
+    static final ReservationTestSupport PROVIDERS = new ReservationTestSupport(KAFKA::getBootstrapServers);
     static final String PASSWORD = "fictional-reservation-password";
-    private static final AtomicBoolean TOPIC_CREATED = new AtomicBoolean();
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class FixedClock {
+        @Bean
+        @Primary
+        Clock fixedClock() {
+            return Clock.fixed(ReservationProcessTests.NOW, ZoneOffset.UTC);
+        }
+    }
+
     private final int port;
     private final JsonMapper json;
     private final JdbcTemplate jdbc;
     private final ReservationProcessRepository repository;
-    private final ReservationKafkaChannel channel;
-    private final GetUserProfileUseCase profiles;
-    private final CommitFaultDataSource faults;
+    private final RecoverReservationProcessesUseCase recovery;
     private final HttpClient http = HttpClient.newHttpClient();
     private String token;
-    private long owner;
-    private long lastSent = -1;
 
-    ReservationIntegrationTests(
-            @LocalServerPort int port,
-            JsonMapper json,
-            JdbcTemplate jdbc,
-            ReservationProcessRepository repository,
-            ReservationKafkaChannel channel,
-            GetUserProfileUseCase profiles,
-            CommitFaultDataSource faults) {
+    ReservationIntegrationTests(@LocalServerPort int port, JsonMapper json, JdbcTemplate jdbc,
+            ReservationProcessRepository repository, RecoverReservationProcessesUseCase recovery) {
         this.port = port;
         this.json = json;
         this.jdbc = jdbc;
         this.repository = repository;
-        this.channel = channel;
-        this.profiles = profiles;
-        this.faults = faults;
+        this.recovery = recovery;
     }
 
     @DynamicPropertySource
     static void settings(DynamicPropertyRegistry registry) throws Exception {
-        if (TOPIC_CREATED.compareAndSet(false, true)) {
-            try (var admin =
-                    Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {
-                admin.createTopics(
-                                List.of(new NewTopic(ReservationTestSupport.TOPIC, 1, (short) 1),
-                                        new NewTopic(ReservationTestSupport.PHONE_TOPIC, 1, (short) 1)))
-                        .all()
-                        .get(15, TimeUnit.SECONDS);
-            }
+        try (var admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {
+            admin.createTopics(List.of(new NewTopic(ReservationTestSupport.TOPIC, 1, (short) 1),
+                    new NewTopic(ReservationTestSupport.PHONE_TOPIC, 1, (short) 1))).all().get(15, TimeUnit.SECONDS);
         }
         PROVIDERS.settings().forEach((key, value) -> registry.add(key, () -> value));
         registry.add("KAFKA_BOOTSTRAP_SERVERS", KAFKA::getBootstrapServers);
         registry.add("KAFKA_CONSUMER_GROUP", () -> ReservationTestSupport.CONSUMER);
         registry.add("RESERVATION_KAFKA_ACTIONS_TOPIC", () -> ReservationTestSupport.TOPIC);
         registry.add("RESERVATION_KAFKA_PHONE_TOPIC", () -> ReservationTestSupport.PHONE_TOPIC);
+        registry.add("RESERVATION_OUTBOX_INTERVAL", () -> "100ms");
+        registry.add("RESERVATION_RECOVERY_INTERVAL", () -> "500ms");
         registry.add("DB_HOST", MYSQL::getHost);
         registry.add("DB_PORT", MYSQL::getFirstMappedPort);
         registry.add("DB_NAME", MYSQL::getDatabaseName);
         registry.add("DB_USER", MYSQL::getUsername);
         registry.add("DB_PASSWORD", MYSQL::getPassword);
-        registry.add("RESERVATION_METADATA_TIMEOUT", () -> "2s");
-        registry.add("RESERVATION_RETRY_DELAY", () -> "100ms");
-        registry.add("RESERVATION_PREPARATION_COOLDOWN", () -> "50ms");
     }
 
     @BeforeEach
     void prepare() throws Exception {
-        faults.clear();
         PROVIDERS.reset();
-        lastSent = -1;
-        await().atMost(Duration.ofSeconds(25))
-                .untilAsserted(
-                        () -> assertThatCode(channel::requireReady).doesNotThrowAnyException());
-        String login = "reserve_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-        token = account(login, "Paciente");
-        owner = jdbc.queryForObject("SELECT id FROM app_user WHERE login=?", Long.class, login);
-    }
-
-    @AfterEach
-    void cleanup() {
-        faults.clear();
-        if (lastSent >= 0) {
-            channel.requestPreparation();
-            await().atMost(Duration.ofSeconds(20))
-                    .untilAsserted(() -> assertThat(committed()).isGreaterThan(lastSent));
-        }
-        http.close();
+        token = account();
     }
 
     @AfterAll
-    static void closeProviders() {
+    static void close() {
         PROVIDERS.close();
     }
 
-    private String account(String login, String firstName) throws Exception {
-        String profile =
-                json.writeValueAsString(
-                        Map.of(
-                                "login",
-                                login,
-                                "password",
-                                PASSWORD,
-                                "firstName",
-                                firstName,
-                                "lastName",
-                                "Ficticio",
-                                "email",
-                                login + "@example.test"));
-        assertThat(post("/api/register", profile, null).statusCode()).isEqualTo(201);
-        var response =
-                post(
-                        "/api/authenticate",
-                        json.writeValueAsString(Map.of("username", login, "password", PASSWORD)),
-                        null);
-        assertThat(response.statusCode()).isEqualTo(200);
-        return json.readTree(response.body()).path("id_token").asString();
+    private String account() throws Exception {
+        var login = "user_" + UUID.randomUUID().toString().substring(0, 12);
+        assertThat(send("POST", "/api/register", Map.of("login", login, "password", PASSWORD, "firstName", "Paciente",
+                "lastName", "Ficticio", "email", login + "@example.test"), null).statusCode()).isEqualTo(201);
+        var login200 = send("POST", "/api/authenticate", Map.of("username", login, "password", PASSWORD), null);
+        return body(login200).path("id_token").asString();
     }
 
-    private String request(UUID id, String time) throws Exception {
-        return json.writeValueAsString(
-                Map.of(
-                        "requestId",
-                        id,
-                        "professionalId",
-                        15,
-                        "date",
-                        "2026-11-02",
-                        "startTime",
-                        time));
-    }
-
-    private HttpResponse<String> start(UUID id, String time) throws Exception {
-        return post("/api/reservation-processes", request(id, time), token);
-    }
-
-    private HttpResponse<String> post(String path, String body, String bearer)
-            throws java.io.IOException, InterruptedException {
-        var builder =
-                HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
-                        .timeout(Duration.ofSeconds(30))
-                        .header("Content-Type", "application/json")
-                        .POST(HttpRequest.BodyPublishers.ofString(body));
-        if (bearer != null) {
-            builder.header("Authorization", "Bearer " + bearer);
-        }
-        return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
+    private HttpResponse<String> send(String method, String path, Object body, String bearer) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(30)).header("Content-Type", "application/json")
+                .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                        : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+        if (bearer != null) request.header("Authorization", "Bearer " + bearer);
+        return http.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private JsonNode body(HttpResponse<String> response) {
         return json.readTree(response.body());
     }
 
-    @Test
-    void existingRecoveryDispatchStartsTheConfiguredConsumerAgain() {
-        var registry = org.mockito.Mockito.mock(org.springframework.kafka.config.KafkaListenerEndpointRegistry.class);
-        var listener = org.mockito.Mockito.mock(org.springframework.kafka.listener.MessageListenerContainer.class);
-        org.mockito.Mockito.when(registry.getListenerContainer(ReservationKafkaChannel.ID)).thenReturn(listener);
-        var recoveredChannel = new ReservationKafkaChannel(registry, _ -> {},
-                new ReservationActionParser(json, ReservationTestSupport.GROUP), ReservationTestSupport.TOPIC);
-        var dispatcher = new ReservationRecoveryDispatcher(() -> {}, recoveredChannel);
-        dispatcher.applicationReady();
-        dispatcher.dispatch();
-        org.mockito.Mockito.verify(listener).start();
-        org.mockito.Mockito.when(listener.isRunning()).thenReturn(true, false);
-        dispatcher.dispatch();
-        org.mockito.Mockito.verify(listener).start();
-        dispatcher.dispatch();
-        org.mockito.Mockito.verify(listener, org.mockito.Mockito.times(2)).start();
+    private HttpResponse<String> start(UUID id, String time) throws Exception {
+        return send("POST", "/api/reservation-processes",
+                Map.of("requestId", id, "professionalId", 15, "date", "2026-11-02", "startTime", time), token);
     }
 
-    @Test
-    void historicalNameFromValidatedAgendaSurvivesEventsAndLocalHistory() throws Exception {
-        UUID id = UUID.randomUUID();
-        var created = start(id, "09:00");
-        assertThat(created.statusCode()).isEqualTo(202);
-        assertThat(body(created).path("professionalFirstName").asString()).isEqualTo("Ana");
-        assertThat(body(created).path("professionalLastName").asString()).isEqualTo("Torres");
-        var process = repository.find(id).orElseThrow();
-        assertThat(process.professionalName().firstName()).isEqualTo("Ana");
-        var hold = process.hold();
-        for (var type : List.of(
-                com.prog2.appointment.reservation.domain.enums.ReservationActionType.CONFIRMED,
-                com.prog2.appointment.reservation.domain.enums.ReservationActionType.CANCELLED)) {
-            var action = new com.prog2.appointment.reservation.domain.model.ReservationAction(
-                    type, new com.prog2.appointment.reservation.domain.model.ReservationAction.Correlation(
-                            UUID.randomUUID().toString(), hold.centralProcessId(), hold.holdId(), "request-1"),
-                    null, 8251L, process.selection());
-            repository.update(id, current -> current.apply(action, ReservationProcessTests.NOW));
-            assertThat(repository.find(id).orElseThrow().professionalName())
-                    .isEqualTo(new com.prog2.appointment.reservation.domain.model.ProfessionalName("Ana", "Torres"));
+    private HttpResponse<String> phone(UUID process, UUID request, String number) throws Exception {
+        return send("POST", "/api/reservation-processes/" + process + "/phone",
+                Map.of("requestId", request, "phoneNumber", number), token);
+    }
+
+    private HttpResponse<String> cancel(UUID process, String bearer) throws Exception {
+        return send("POST", "/api/reservation-processes/" + process + "/cancel", null, bearer);
+    }
+
+    private HttpResponse<String> get(String path) throws Exception {
+        return send("GET", path, null, token);
+    }
+
+    private void phase(UUID id, ReservationPhase expected) {
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(
+                () -> assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(expected));
+    }
+
+    private ReservationTestSupport.Hold hold() {
+        return PROVIDERS.last.get();
+    }
+
+    /** Publica un evento de cátedra con todos los campos que usa cada tipo. */
+    private String publish(String type, String eventId, String requestEventId) {
+        var event = (tools.jackson.databind.node.ObjectNode) json.readTree(
+                ReservationTestSupport.event(hold(), type, eventId));
+        event.put("requestEventId", requestEventId).put("reservationId", 8251).put("professionalId", 15)
+                .put("date", "2026-11-02").put("startTime", hold().time())
+                .put("status", type.equals("AppointmentCancelled") ? "CANCELLED" : "CONFIRMED");
+        try (var producer = new KafkaProducer<>(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()),
+                new StringSerializer(), new StringSerializer())) {
+            producer.send(new ProducerRecord<>(
+                    ReservationTestSupport.TOPIC, hold().process(), json.writeValueAsString(event)));
         }
-        assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.CANCELLED);
-        int queries = PROVIDERS.appointmentQueries.get();
-        var response = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/reservations"))
-                .header("Authorization", "Bearer " + token).GET().build(), HttpResponse.BodyHandlers.ofString());
-        assertThat(response.statusCode()).isEqualTo(200);
-        var item = body(response).path("history").path("content").get(0);
-        assertThat(item.path("professionalFirstName").asString()).isEqualTo("Ana");
-        assertThat(item.path("professionalLastName").asString()).isEqualTo("Torres");
-        assertThat(PROVIDERS.appointmentQueries).hasValue(queries);
+        return eventId;
     }
 
-    @Test
-    void nanosecondExpirySurvivesMysqlInitialConfirmationAndTheKafkaPhoneRequest() throws Exception {
-        var original = ReservationProcessTests.HOLD.expiresAt().plusNanos(987654321);
-        PROVIDERS.holdExpiresAt.set(original);
-        UUID id = UUID.randomUUID();
-        var started = start(id, "09:00");
-        assertThat(started.statusCode()).isEqualTo(202);
-        assertThat(body(started).path("state").asString()).isEqualTo("WAITING_FOR_REQUEST");
-        var process = repository.find(id).orElseThrow();
-        assertThat(process.hold().expiresAt())
-                .isEqualTo(original.truncatedTo(java.time.temporal.ChronoUnit.MICROS)).isBefore(original);
-        String eventId = "precision-" + id;
-        send(process.hold().centralProcessId(), json.writeValueAsString(Map.of(
-                "eventId", eventId, "eventType", "AdditionalInformationRequested", "schemaVersion", 1,
-                "groupId", ReservationTestSupport.GROUP, "reservationProcessId", process.hold().centralProcessId(),
-                "holdId", process.hold().holdId(), "requiredField", "PHONE_NUMBER", "expiresAt", original.toString(),
-                "occurredAt", ReservationProcessTests.NOW.toString())));
+    /** Inicia una reserva y espera el pedido de teléfono. */
+    private UUID waitingForPhone() throws Exception {
+        var id = UUID.randomUUID();
+        assertThat(start(id, "09:00").statusCode()).isEqualTo(202);
+        publish("AdditionalInformationRequested", "request-" + id, null);
         phase(id, ReservationPhase.WAITING_FOR_PHONE);
-        var requested = repository.find(id).orElseThrow();
-        assertThat(requested.requestEventId()).isEqualTo(eventId);
-        assertThat(requested.canSubmitPhone(ReservationProcessTests.NOW)).isTrue();
-        assertThat(requested.hold().expiresAt()).isEqualTo(process.hold().expiresAt());
-        assertThat(PROVIDERS.creates).hasValue(1);
-        assertThat(PROVIDERS.confirmations).hasValue(1);
+        return id;
     }
 
-    private void phase(UUID id, ReservationPhase phase) {
-        await().atMost(Duration.ofSeconds(15))
-                .untilAsserted(
-                        () ->
-                                assertThat(repository.find(id).orElseThrow().phase())
-                                        .isEqualTo(phase));
+    private UUID confirmed() throws Exception {
+        var id = waitingForPhone();
+        assertThat(phone(id, UUID.randomUUID(), "1234567").statusCode()).isEqualTo(202);
+        phase(id, ReservationPhase.WAITING_FOR_RESULT);
+        publish("AppointmentConfirmed", "confirmed-" + id, "request-" + id);
+        phase(id, ReservationPhase.CONFIRMED);
+        return id;
     }
 
-    private void send(String key, String value) {
-        try (var producer =
-                new KafkaProducer<String, String>(
-                        Map.of("bootstrap.servers", KAFKA.getBootstrapServers()),
-                        new StringSerializer(),
-                        new StringSerializer())) {
-            var sent =
-                    producer.send(new ProducerRecord<>(ReservationTestSupport.TOPIC, key, value))
-                            .get(10, TimeUnit.SECONDS);
-            lastSent = Math.max(lastSent, sent.offset());
-        } catch (Exception failure) {
-            throw new IllegalStateException("Cannot publish fictional action", failure);
+    private List<JsonNode> publishedPhones() {
+        try (var consumer = new KafkaConsumer<>(Map.<String, Object>of(
+                "bootstrap.servers", KAFKA.getBootstrapServers()), new StringDeserializer(), new StringDeserializer())) {
+            var partition = new TopicPartition(ReservationTestSupport.PHONE_TOPIC, 0);
+            consumer.assign(List.of(partition));
+            consumer.seekToBeginning(List.of(partition));
+            var messages = new java.util.ArrayList<JsonNode>();
+            while (consumer.position(partition) < consumer.endOffsets(List.of(partition)).get(partition)) {
+                consumer.poll(Duration.ofSeconds(1)).forEach(message -> {
+                    assertThat(json.readTree(message.value()).path("reservationProcessId").asString())
+                            .isEqualTo(message.key());
+                    messages.add(json.readTree(message.value()));
+                });
+            }
+            return messages;
         }
     }
 
-    private long committed() {
-        try (var admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {
-            var offsets =
-                    admin.listConsumerGroupOffsets(ReservationTestSupport.CONSUMER)
-                            .partitionsToOffsetAndMetadata()
-                            .get(5, TimeUnit.SECONDS);
-            var value = offsets.get(new TopicPartition(ReservationTestSupport.TOPIC, 0));
-            return value == null ? 0 : value.offset();
-        } catch (Exception failure) {
-            throw new IllegalStateException("Cannot inspect fictional offsets", failure);
-        }
+    private List<JsonNode> phonesOf(String centralProcess) {
+        return publishedPhones().stream()
+                .filter(message -> message.path("reservationProcessId").asString().equals(centralProcess)).toList();
+    }
+
+    private int count(String sql, Object... arguments) {
+        return jdbc.queryForObject(sql, Integer.class, arguments);
+    }
+
+    /** Simula que el proceso quedó quieto y que su plazo ya pasó. */
+    private void makeOverdue(UUID id) {
+        jdbc.update("UPDATE reservation_process SET updated_at = updated_at - INTERVAL 1 HOUR,"
+                + " expires_at = expires_at - INTERVAL 1 HOUR WHERE id = ?", id.toString());
     }
 
     @Test
-    void startsAndReplaysTheOwnedProcessWithRealSqlAndUserAuthentication(CapturedOutput output)
-            throws Exception {
-        UUID id = UUID.randomUUID();
-        var created = start(id, "09:00");
-        assertThat(created.statusCode()).isEqualTo(202);
-        assertThat(body(created).path("state").asString()).isEqualTo("WAITING_FOR_REQUEST");
-        assertThat(body(created).path("startTime").asString()).isEqualTo("09:00:00");
-        assertThat(created.headers().firstValue("Cache-Control")).contains("no-store");
-        assertThat(PROVIDERS.submittedPatient).hasValue("user-" + owner);
-        assertThat(PROVIDERS.submittedFirstName).hasValue("Paciente");
-        assertThat(PROVIDERS.credentialFailures).hasValue(0);
+    void completesAReservationThroughRestAndKafka() throws Exception {
+        var id = waitingForPhone();
+        assertThat(body(get("/api/reservation-processes/" + id)).path("canSubmitPhone").asBoolean()).isTrue();
+        var request = UUID.randomUUID();
+        assertThat(phone(id, request, "+54 261 555-1234").statusCode()).isEqualTo(202);
+        assertThat(phone(id, request, "+542615551234").statusCode()).isEqualTo(200);
+        phase(id, ReservationPhase.WAITING_FOR_RESULT);
+        var message = phonesOf(hold().process()).getFirst();
+        assertThat(message.path("eventId").asString()).isEqualTo(request.toString());
+        assertThat(message.path("eventType").asString()).isEqualTo("AdditionalInformationSubmitted");
+        assertThat(message.path("groupId").asString()).isEqualTo(ReservationTestSupport.GROUP);
+        assertThat(message.path("holdId").asString()).isEqualTo(hold().id());
+        assertThat(message.path("requestEventId").asString()).isEqualTo("request-" + id);
+        assertThat(message.path("information").path("phoneNumber").asString()).isEqualTo("+542615551234");
+        assertThat(message.path("schemaVersion").asInt()).isEqualTo(1);
+        publish("AppointmentConfirmed", "confirmed-" + id, "request-" + id);
+        phase(id, ReservationPhase.CONFIRMED);
+        assertThat(phonesOf(hold().process())).hasSize(1);
+        var own = body(get("/api/reservations"));
+        assertThat(own.path("pending").isNull()).isTrue();
+        assertThat(own.path("history").path("content").get(0).path("professionalFirstName").asString())
+                .isEqualTo("Ana");
+    }
+
+    @Test
+    void theHttpContractKeepsItsFieldsAndHidesCentralIdentifiers() throws Exception {
+        var response = start(UUID.randomUUID(), "09:00");
+        assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(body(response).propertyNames()).containsExactlyInAnyOrder("processId", "professionalId", "date",
+                "startTime", "state", "expiresAt", "reasonCode", "phoneRequestId", "requiredField", "canSubmitPhone",
+                "warningCode", "professionalFirstName", "professionalLastName", "cancellation");
+        assertThat(response.body()).doesNotContain(hold().id(), hold().process(), PROVIDERS.token);
+    }
+
+    @Test
+    void repeatingTheStartReturnsTheSameProcessWithoutAnotherPost() throws Exception {
+        var id = UUID.randomUUID();
+        assertThat(start(id, "09:00").statusCode()).isEqualTo(202);
         assertThat(start(id, "09:00:00").statusCode()).isEqualTo(200);
         assertThat(start(id, "09:30").statusCode()).isEqualTo(409);
-        assertThat(PROVIDERS.creates).hasValue(1);
-        assertThat(PROVIDERS.confirmations).hasValue(1);
-        assertThat(output).doesNotContain(token, PASSWORD, PROVIDERS.token);
-    }
-
-    @Test
-    void rejectsAnonymousAndInvalidBodiesBeforeHolds() throws Exception {
-        assertThat(
-                        post(
-                                        "/api/reservation-processes",
-                                        request(UUID.randomUUID(), "09:00"),
-                                        null)
-                                .statusCode())
-                .isEqualTo(401);
-        assertThat(post("/api/reservation-processes", "{}", token).statusCode()).isEqualTo(400);
-        assertThat(post("/api/reservation-processes", "{bad-json", token).statusCode())
-                .isEqualTo(400);
-        assertThat(PROVIDERS.creates).hasValue(0);
-    }
-
-    @Test
-    void readsMinimalProfilesAndRejectsAnExistingIncompatibleProfileBeforeHolds() throws Exception {
-        var profile = profiles.get(owner).orElseThrow();
-        assertThat(profile.firstName()).isEqualTo("Paciente");
-        assertThat(profile.id()).isEqualTo(owner);
-        assertThat(profiles.get(Long.MAX_VALUE)).isEmpty();
-        // Simula un perfil anterior; el registro actual ya rechaza ese nombre.
-        jdbc.update("UPDATE app_user SET first_name=? WHERE id=?", "A", owner);
-        var response = start(UUID.randomUUID(), "09:00");
-        assertThat(response.statusCode()).isEqualTo(400);
-        assertThat(body(response).path("code").asString()).isEqualTo("PROFILE_NOT_RESERVABLE");
-        assertThat(PROVIDERS.creates).hasValue(0);
-    }
-
-    @Test
-    void aNewAccountWithAMinimumLengthNameCanStartAReservation() throws Exception {
-        token = account("minimum_" + UUID.randomUUID().toString().substring(0, 8), "Al");
-        var response = start(UUID.randomUUID(), "09:00");
-        assertThat(response.statusCode()).isEqualTo(202);
-        assertThat(PROVIDERS.submittedFirstName).hasValue("Al");
+        var other = start(UUID.randomUUID(), "09:30");
+        assertThat(other.statusCode()).isEqualTo(409);
+        assertThat(body(other).path("code").asString()).isEqualTo("ACTIVE_RESERVATION_PROCESS");
+        assertThat(body(other).path("processId").asString()).isEqualTo(id.toString());
         assertThat(PROVIDERS.creates).hasValue(1);
         assertThat(PROVIDERS.confirmations).hasValue(1);
     }
 
     @Test
-    void aLostCreationWithAnObservedHoldClosesOnlyTheAttemptAndRequiresAFreshCheck()
-            throws Exception {
-        PROVIDERS.dropCreation.set(true);
-        UUID id = UUID.randomUUID();
-        var response = start(id, "09:00");
-        assertThat(response.statusCode()).isEqualTo(409);
-        assertThat(body(response).path("recheckAt").asString())
-                .isEqualTo(ReservationProcessTests.HOLD.expiresAt().toString());
-        var abandoned = repository.find(id).orElseThrow();
-        assertThat(abandoned.phase()).isEqualTo(ReservationPhase.FAILED);
-        assertThat(abandoned.hold()).isNull();
-        assertThat(repository.findPending(owner)).isEmpty();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(200);
-        assertThat(start(UUID.randomUUID(), "09:00").statusCode()).isEqualTo(409);
-        assertThat(PROVIDERS.creates).hasValue(1);
-        // Es el proveedor quien libera la posición; no avanza un temporizador local de diez
-        // minutos.
-        PROVIDERS.releaseHolds();
-        PROVIDERS.dropCreation.set(false);
-        assertThat(start(UUID.randomUUID(), "09:00").statusCode()).isEqualTo(202);
-        assertThat(PROVIDERS.creates).hasValue(2);
-        assertThat(PROVIDERS.confirmations).hasValue(1);
-    }
-
-    @Test
-    void freeOccupancyAfterALostResponseAllowsOneNewAttemptWithinTheSameProcess() throws Exception {
-        PROVIDERS.createOverride.set(
-                exchange -> {
-                    exchange.getRequestBody().readAllBytes();
-                    PROVIDERS.createOverride.set(null);
-                    exchange.close();
-                });
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(202);
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(200);
-        assertThat(PROVIDERS.creates).hasValue(2);
-        assertThat(PROVIDERS.confirmations).hasValue(1);
-        assertThat(PROVIDERS.occupancyQueries.get()).isGreaterThanOrEqualTo(2);
-        assertThat(repository.find(id).orElseThrow().phase())
-                .isEqualTo(ReservationPhase.WAITING_FOR_REQUEST);
-    }
-
-    @Test
-    void repeatedUncertainFreeAttemptsStopAtTheBudgetAndArchiveOneProcess() throws Exception {
-        PROVIDERS.createOverride.set(
-                exchange -> {
-                    exchange.getRequestBody().readAllBytes();
-                    exchange.close();
-                });
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(503);
-        assertThat(PROVIDERS.creates).hasValue(2);
-        assertThat(PROVIDERS.confirmations).hasValue(0);
-        assertThat(repository.find(id).orElseThrow().phase())
-                .isEqualTo(ReservationPhase.FAILED);
-        assertThat(repository.findPending(owner)).isEmpty();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(200);
-        assertThat(PROVIDERS.creates).hasValue(2);
-    }
-
-    @Test
-    void aConcurrent409AfterAFreeRecheckDoesNotTriggerAnotherPost() throws Exception {
-        PROVIDERS.createOverride.set(
-                exchange -> {
-                    exchange.getRequestBody().readAllBytes();
-                    PROVIDERS.createOverride.set(null);
-                    PROVIDERS.creationStatus.set(409);
-                    exchange.close();
-                });
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(409);
-        assertThat(PROVIDERS.creates).hasValue(2);
-        assertThat(repository.find(id).orElseThrow().phase())
-                .isEqualTo(ReservationPhase.FAILED);
-    }
-
-    @Test
-    void anUnavailableOccupancyCheckNeverAuthorizesAnotherPost() throws Exception {
-        PROVIDERS.createOverride.set(
-                exchange -> {
-                    exchange.getRequestBody().readAllBytes();
-                    PROVIDERS.occupanciesOverride.set(
-                            query ->
-                                    com.prog2.appointment.integration.TestIntegrationSupport
-                                            .respond(query, 503, "{}"));
-                    exchange.close();
-                });
-        UUID id = UUID.randomUUID();
-        var response = start(id, "09:00");
-        assertThat(response.statusCode()).isEqualTo(503);
-        assertThat(body(response).path("code").asString()).isEqualTo("OCCUPANCIES_UNAVAILABLE");
-        assertThat(PROVIDERS.creates).hasValue(1);
-        assertThat(repository.findPending(owner)).isEmpty();
-    }
-
-    @Test
-    void sqlExclusionAndTheInsertionReceiptDoNotAuthorizeADuplicateExecution() {
-        var request = new StartReservationRequest(UUID.randomUUID(), ReservationProcessTests.SLOT);
-        var candidate =
-                ReservationProcess.begin(
-                        request, new ReservationPatient(owner, "Paciente", "Ficticio"), null);
-        assertThat(repository.begin(candidate).created()).isTrue();
-        assertThat(repository.begin(candidate).created()).isFalse();
-        var another =
-                ReservationProcess.begin(
-                        new StartReservationRequest(UUID.randomUUID(), request.selection()),
-                        candidate.patient(), null);
-        assertThat(repository.begin(another).process().id()).isEqualTo(candidate.id());
-        repository.update(
-                candidate.id(),
-                value ->
-                        value.recordFailure(
-                                new com.prog2.appointment.reservation.domain.exception
-                                        .ReservationGatewayException(
-                                        ReservationFailure.SLOT_NOT_AVAILABLE, true, true),
-                                ReservationProcessTests.NOW));
-        assertThat(repository.begin(another).created()).isTrue();
-        assertThat(
-                        jdbc.queryForObject(
-                                "SELECT COUNT(*) FROM reservation_process WHERE owner_id=?",
-                                Integer.class,
-                                owner))
-                .isEqualTo(2);
-    }
-
-    @Test
-    void aFailureBeforeCommitCannotCreateAHoldAndCanRetryAfterRollback() throws Exception {
-        faults.arm(CommitFaultDataSource.Mode.BEFORE, "insert into reservation_process", 1);
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(503);
-        assertThat(PROVIDERS.creates).hasValue(0);
-        assertThat(repository.find(id)).isEmpty();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(202);
+    void simultaneousStartsOfOneUserCreateOnlyOneHold() throws Exception {
+        var first = CompletableFuture.supplyAsync(() -> startStatus(UUID.randomUUID(), "09:00"));
+        var second = CompletableFuture.supplyAsync(() -> startStatus(UUID.randomUUID(), "09:30"));
+        assertThat(List.of(first.get(), second.get())).containsExactlyInAnyOrder(202, 409);
         assertThat(PROVIDERS.creates).hasValue(1);
     }
 
-    @Test
-    void aLostCommitResponseCannotAuthorizeCreatingAHold() throws Exception {
-        faults.arm(CommitFaultDataSource.Mode.AFTER, "insert into reservation_process", 1);
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(503);
-        assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.HOLD_PENDING);
-        assertThat(PROVIDERS.creates).hasValue(0);
-        assertThat(PROVIDERS.confirmations).hasValue(0);
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(200);
-        assertThat(PROVIDERS.creates).hasValue(0);
-    }
-
-    @Test
-    void anActualKafkaRequestCanArriveBeforeTheRestResponse() throws Exception {
-        UUID id = UUID.randomUUID();
-        String event = "request-" + UUID.randomUUID();
-        PROVIDERS.beforeConfirm.set(
-                hold -> {
-                    var checkpoint = repository.find(id).orElseThrow();
-                    assertThat(checkpoint.hold().centralProcessId()).isEqualTo(hold.process());
-                    assertThat(checkpoint.hold().holdId()).isEqualTo(hold.id());
-                    assertThat(checkpoint.phase()).isEqualTo(ReservationPhase.CONFIRMATION_PENDING);
-                    send(
-                            hold.process(),
-                            ReservationTestSupport.event(
-                                    hold, "AdditionalInformationRequested", event));
-                    phase(id, ReservationPhase.WAITING_FOR_PHONE);
-                });
-        var response = start(id, "09:00");
-        assertThat(response.statusCode()).isEqualTo(202);
-        assertThat(body(response).path("state").asString()).isEqualTo("WAITING_FOR_PHONE");
-        assertThat(repository.find(id).orElseThrow().requestEventId()).isEqualTo(event);
-        long version = sqlVersion(id);
-        send(
-                PROVIDERS.last.get().process(),
-                ReservationTestSupport.event(
-                        PROVIDERS.last.get(), "AdditionalInformationRequested", event));
-        await().atMost(Duration.ofSeconds(10))
-                .untilAsserted(() -> assertThat(committed()).isGreaterThan(lastSent));
-        assertThat(
-                        jdbc.queryForObject(
-                                "SELECT COUNT(*) FROM reservation_processed_event WHERE event_id=?",
-                                Integer.class,
-                                event))
-                .isEqualTo(1);
-        assertThat(sqlVersion(id)).isEqualTo(version);
-    }
-
-    @Test
-    void expirationClosesOnceAndTheSameRequestReturnsHistory() throws Exception {
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(202);
-        var hold = PROVIDERS.last.get();
-        send(
-                hold.process(),
-                ReservationTestSupport.event(
-                        hold, "AppointmentProcessExpired", "expired-" + UUID.randomUUID()));
-        phase(id, ReservationPhase.EXPIRED);
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(200);
-        assertThat(PROVIDERS.creates).hasValue(1);
-        assertThat(start(UUID.randomUUID(), "10:00").statusCode()).isEqualTo(202);
-        assertThat(PROVIDERS.creates).hasValue(2);
-    }
-
-    @Test
-    void aRejectedConfirmationDoesNotReleaseTheKnownHold() throws Exception {
-        PROVIDERS.confirmationStatus.set(404);
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(409);
-        assertThat(repository.find(id).orElseThrow().phase())
-                .isEqualTo(ReservationPhase.RECONCILIATION_REQUIRED);
-        assertThat(repository.find(id).orElseThrow().hold()).isNotNull();
-        assertThat(start(UUID.randomUUID(), "10:00").statusCode()).isEqualTo(409);
-        assertThat(PROVIDERS.creates).hasValue(1);
-    }
-
-    @Test
-    void simultaneousDifferentRequestsForOneUserCreateOnlyOneHold() throws Exception {
-        var entered = new CountDownLatch(1);
-        var release = new CountDownLatch(1);
-        PROVIDERS.beforeCreate.set(
-                () -> {
-                    entered.countDown();
-                    awaitGate(release);
-                });
-        UUID first = UUID.randomUUID();
-        try (var executor = Executors.newFixedThreadPool(2)) {
-            var pending = executor.submit(() -> start(first, "09:00"));
-            try {
-                assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
-                var blocked = start(UUID.randomUUID(), "10:00");
-                assertThat(blocked.statusCode()).isEqualTo(409);
-                assertThat(body(blocked).path("processId").asString()).isEqualTo(first.toString());
-                assertThat(PROVIDERS.creates).hasValue(1);
-            } finally {
-                release.countDown();
-            }
-            assertThat(pending.get(15, TimeUnit.SECONDS).statusCode()).isEqualTo(202);
-        }
-    }
-
-    @Test
-    void simultaneousRepetitionReturnsTheSameInProgressProcessWithoutAnotherPost()
-            throws Exception {
-        var entered = new CountDownLatch(1);
-        var release = new CountDownLatch(1);
-        PROVIDERS.beforeCreate.set(
-                () -> {
-                    entered.countDown();
-                    awaitGate(release);
-                });
-        UUID id = UUID.randomUUID();
-        try (var executor = Executors.newSingleThreadExecutor()) {
-            var first = executor.submit(() -> start(id, "09:00"));
-            try {
-                assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
-                var repeated = start(id, "09:00:00");
-                assertThat(repeated.statusCode()).isEqualTo(200);
-                assertThat(body(repeated).path("state").asString()).isEqualTo("HOLD_PENDING");
-                assertThat(PROVIDERS.creates).hasValue(1);
-            } finally {
-                release.countDown();
-            }
-            assertThat(first.get(15, TimeUnit.SECONDS).statusCode()).isEqualTo(202);
-        }
-    }
-
-    @Test
-    void differentUsersAreArbitratedByCentralWithoutMixingOwners() throws Exception {
-        String other = account("other_" + UUID.randomUUID().toString().substring(0, 8), "Otra");
-        PROVIDERS.createBarrier.set(new CountDownLatch(2));
-        UUID first = UUID.randomUUID();
-        UUID second = UUID.randomUUID();
-        try (var executor = Executors.newFixedThreadPool(2)) {
-            var a = executor.submit(() -> start(first, "09:00"));
-            var b =
-                    executor.submit(
-                            () ->
-                                    post(
-                                            "/api/reservation-processes",
-                                            request(second, "09:00"),
-                                            other));
-            var responses = List.of(a.get(20, TimeUnit.SECONDS), b.get(20, TimeUnit.SECONDS));
-            assertThat(responses)
-                    .extracting(HttpResponse::statusCode)
-                    .containsExactlyInAnyOrder(202, 409);
-        }
-        assertThat(PROVIDERS.creates).hasValue(2);
-        assertThat(PROVIDERS.confirmations).hasValue(1);
-        assertThat(repository.find(first).orElseThrow().ownerId()).isEqualTo(owner);
-        assertThat(repository.find(second).orElseThrow().ownerId()).isNotEqualTo(owner);
-        assertThat(
-                        jdbc.queryForObject(
-                                "SELECT COUNT(*) FROM reservation_process WHERE id IN (?,?) AND"
-                                        + " active_owner_id IS NOT NULL",
-                                Integer.class,
-                                first.toString(),
-                                second.toString()))
-                .isEqualTo(1);
-    }
-
-    @Test
-    void anotherUsersRequestIdDoesNotRevealOrChangeTheirProcess() throws Exception {
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(202);
-        token = account("foreign_" + UUID.randomUUID().toString().substring(0, 8), "Otra");
-        var response = start(id, "09:00");
-        assertThat(response.statusCode()).isEqualTo(409);
-        assertThat(body(response).has("processId")).isFalse();
-        assertThat(PROVIDERS.creates).hasValue(1);
-    }
-
-    @Test
-    void clientSuppliedPatientOrNameCannotReplaceTheAuthenticatedAccount() throws Exception {
-        var value = json.readTree(request(UUID.randomUUID(), "09:00"));
-        var body = (tools.jackson.databind.node.ObjectNode) value;
-        body.put("ownerId", 999999);
-        body.put("externalPatientId", "forged-patient");
-        body.put("patientFirstName", "Inventado");
-        var response = post("/api/reservation-processes", json.writeValueAsString(body), token);
-        assertThat(response.statusCode()).isEqualTo(202);
-        assertThat(PROVIDERS.submittedPatient).hasValue("user-" + owner);
-        assertThat(PROVIDERS.submittedFirstName).hasValue("Paciente");
-    }
-
-    @Test
-    void offsetCannotAdvanceWhileTheActualEventCommitIsBlocked() throws Exception {
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(202);
-        var hold = PROVIDERS.last.get();
-        faults.arm(CommitFaultDataSource.Mode.BLOCK, "insert into reservation_processed_event", 1);
+    private int startStatus(UUID id, String time) {
         try {
-            send(
-                    hold.process(),
-                    ReservationTestSupport.event(
-                            hold,
-                            "AdditionalInformationRequested",
-                            "blocked-" + UUID.randomUUID()));
-            assertThat(faults.entered.get().await(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(committed()).isLessThanOrEqualTo(lastSent);
-            assertThat(repository.find(id).orElseThrow().phase())
-                    .isEqualTo(ReservationPhase.WAITING_FOR_REQUEST);
-        } finally {
-            faults.release.get().countDown();
-        }
-        phase(id, ReservationPhase.WAITING_FOR_PHONE);
-        await().atMost(Duration.ofSeconds(10))
-                .untilAsserted(() -> assertThat(committed()).isGreaterThan(lastSent));
-    }
-
-    @Test
-    void commitFailuresDoNotDiscardTheRecordAndRecoveryResumesAutomatically()
-            throws Exception {
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(202);
-        var hold = PROVIDERS.last.get();
-        String event = "retry-" + UUID.randomUUID();
-        faults.arm(CommitFaultDataSource.Mode.BEFORE, "insert into reservation_processed_event", Integer.MAX_VALUE);
-        send(
-                hold.process(),
-                ReservationTestSupport.event(hold, "AdditionalInformationRequested", event));
-        await().atMost(Duration.ofSeconds(15))
-                .untilAsserted(() -> assertThat(faults.remaining.get()).isLessThan(Integer.MAX_VALUE));
-        assertThat(committed()).isLessThanOrEqualTo(lastSent);
-        assertThat(repository.find(id).orElseThrow().phase())
-                .isEqualTo(ReservationPhase.WAITING_FOR_REQUEST);
-        assertThat(
-                        jdbc.queryForObject(
-                                "SELECT COUNT(*) FROM reservation_processed_event WHERE event_id=?",
-                                Integer.class,
-                                event))
-                .isZero();
-        faults.clear();
-        phase(id, ReservationPhase.WAITING_FOR_PHONE);
-        await().atMost(Duration.ofSeconds(10))
-                .untilAsserted(() -> assertThat(committed()).isGreaterThan(lastSent));
-        assertThat(
-                        jdbc.queryForObject(
-                                "SELECT COUNT(*) FROM reservation_processed_event WHERE event_id=?",
-                                Integer.class,
-                                event))
-                .isEqualTo(1);
-    }
-
-    @Test
-    void aCommitBeforeKafkaAckIsDeduplicatedOnRedelivery() throws Exception {
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(202);
-        var hold = PROVIDERS.last.get();
-        long version = sqlVersion(id);
-        String eventId = "committed-no-ack-" + UUID.randomUUID();
-        faults.arm(CommitFaultDataSource.Mode.AFTER, "insert into reservation_processed_event", 1);
-        send(hold.process(), ReservationTestSupport.event(hold, "AdditionalInformationRequested", eventId));
-        await().atMost(Duration.ofSeconds(15))
-                .untilAsserted(() -> assertThat(committed()).isGreaterThan(lastSent));
-        assertThat(faults.remaining).hasValue(0);
-        assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.WAITING_FOR_PHONE);
-        assertThat(sqlVersion(id)).isEqualTo(version + 1);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reservation_processed_event WHERE event_id=?",
-                Integer.class, eventId)).isEqualTo(1);
-    }
-
-    @Test
-    void malformedOrForeignActionsAreAcknowledgedWithoutChangingTheOwnedProcess() throws Exception {
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(202);
-        var hold = PROVIDERS.last.get();
-        String eventId = "foreign-" + UUID.randomUUID();
-        send("wrong-key", ReservationTestSupport.event(hold, "AdditionalInformationRequested", eventId));
-        send(hold.process(), "{invalid-json");
-        await().atMost(Duration.ofSeconds(10))
-                .untilAsserted(() -> assertThat(committed()).isGreaterThan(lastSent));
-        assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.WAITING_FOR_REQUEST);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM reservation_processed_event WHERE event_id=?",
-                Integer.class, eventId)).isZero();
-    }
-
-    @Test
-    void aConfirmedReservationReleasesOnlyTheLocalPendingSlot() throws Exception {
-        UUID id = UUID.randomUUID();
-        assertThat(start(id, "09:00").statusCode()).isEqualTo(202);
-        var process = repository.find(id).orElseThrow();
-        repository.reconcile(id, ListOwnReservationsTests.evidence(process,
-                com.prog2.appointment.reservation.domain.enums.CentralAppointmentState.CONFIRMED, null),
-                ReservationProcessTests.NOW);
-        assertThat(repository.findPending(owner)).isEmpty();
-        assertThat(start(UUID.randomUUID(), "09:30").statusCode()).isEqualTo(202);
-        assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.CONFIRMED);
-        assertThat(PROVIDERS.creates).hasValue(2);
-        assertThat(PROVIDERS.cancellations).hasValue(0);
-    }
-
-    private static void awaitGate(CountDownLatch gate) {
-        try {
-            if (!gate.await(10, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Fictional gate timed out");
-            }
-        } catch (InterruptedException failure) {
-            Thread.currentThread().interrupt();
+            return start(id, time).statusCode();
+        } catch (Exception failure) {
             throw new IllegalStateException(failure);
         }
     }
 
-    @TestConfiguration(proxyBeanMethods = false)
-    static class Settings {
-        @Bean
-        @Primary
-        Clock reservationClock() {
-            return Clock.fixed(ReservationProcessTests.NOW, ZoneOffset.UTC);
-        }
-
-        @Bean
-        CommitFaultDataSource commitFaultDataSource() {
-            return new CommitFaultDataSource(
-                    new DriverManagerDataSource(
-                            MYSQL.getJdbcUrl(), MYSQL.getUsername(), MYSQL.getPassword()));
-        }
-    }
-    private long sqlVersion(UUID id) {
-        return jdbc.queryForObject("SELECT version FROM reservation_process WHERE id=?", Long.class, id.toString());
+    @Test
+    void theDatabaseAllowsOnePendingProcessPerUser() throws Exception {
+        var id = UUID.randomUUID();
+        start(id, "09:00");
+        var saved = repository.find(id).orElseThrow();
+        var another = saved.toBuilder().id(UUID.randomUUID()).hold(null).phase(ReservationPhase.HOLD_PENDING).build();
+        assertThatThrownBy(() -> repository.create(saved)).isInstanceOf(ReservationConflictException.class);
+        assertThatThrownBy(() -> repository.create(another)).isInstanceOf(ReservationConflictException.class);
+        repository.update(id, process -> process.toBuilder()
+                .phase(ReservationPhase.FAILED).closedAt(ReservationProcessTests.NOW).build());
+        repository.create(another);
+        assertThat(repository.findPending(saved.patient().ownerId()).map(ReservationProcess::id))
+                .contains(another.id());
     }
 
+    @Test
+    void aConcurrentWriteIsDetectedByTheVersion() throws Exception {
+        var id = UUID.randomUUID();
+        start(id, "09:00");
+        assertThatThrownBy(() -> repository.update(id, process -> {
+            CompletableFuture.runAsync(() -> repository.update(id,
+                    current -> current.toBuilder().phase(ReservationPhase.WAITING_FOR_PHONE).build())).join();
+            return process.toBuilder().phase(ReservationPhase.FAILED).build();
+        })).isInstanceOf(ReservationConflictException.class);
+        assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.WAITING_FOR_PHONE);
+    }
+
+    @Test
+    void invalidOrAnonymousRequestsAreRejectedBeforeCallingCentral() throws Exception {
+        assertThat(send("POST", "/api/reservation-processes", Map.of(), token).statusCode()).isEqualTo(400);
+        assertThat(send("POST", "/api/reservation-processes", Map.of(), null).statusCode()).isEqualTo(401);
+        assertThat(get("/api/reservation-processes/not-a-uuid").statusCode()).isEqualTo(400);
+        var past = send("POST", "/api/reservation-processes", Map.of("requestId", UUID.randomUUID(),
+                "professionalId", 15, "date", "2026-11-01", "startTime", "09:00"), token);
+        assertThat(body(past).path("code").asString()).isEqualTo("INVALID_RESERVATION_SELECTION");
+        assertThat(PROVIDERS.creates).hasValue(0);
+    }
+
+    @Test
+    void aLostHoldResponseLetsTheUserTryAgainWhenTheSlotIsFree() throws Exception {
+        PROVIDERS.dropCreation.set(true);
+        var id = UUID.randomUUID();
+        var response = start(id, "09:00");
+        assertThat(response.statusCode()).isEqualTo(503);
+        assertThat(body(response).path("code").asString()).isEqualTo("HOLD_CREATION_UNCERTAIN");
+        assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.FAILED);
+        assertThat(PROVIDERS.creates).hasValue(1);
+        PROVIDERS.dropCreation.set(false);
+        // El hold perdido sigue ocupando la hora: no se pide otro hasta que cátedra lo libere.
+        assertThat(start(UUID.randomUUID(), "09:00").statusCode()).isEqualTo(409);
+        assertThat(PROVIDERS.creates).hasValue(1);
+        PROVIDERS.releaseHolds();
+        assertThat(start(UUID.randomUUID(), "09:00").statusCode()).isEqualTo(202);
+    }
+
+    @Test
+    void aLostConfirmationResponseIsResolvedByThePhoneRequest() throws Exception {
+        PROVIDERS.confirmationStatus.set(503);
+        var id = UUID.randomUUID();
+        assertThat(start(id, "09:00").statusCode()).isEqualTo(503);
+        assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.HELD);
+        publish("AdditionalInformationRequested", "request-" + id, null);
+        phase(id, ReservationPhase.WAITING_FOR_PHONE);
+        assertThat(PROVIDERS.confirmations).hasValue(1);
+    }
+
+    @Test
+    void aPhoneRequestThatArrivesBeforeTheRestResponseIsKept() throws Exception {
+        var id = UUID.randomUUID();
+        PROVIDERS.beforeConfirm.set(_ -> {
+            publish("AdditionalInformationRequested", "request-" + id, null);
+            phase(id, ReservationPhase.WAITING_FOR_PHONE);
+        });
+        assertThat(body(start(id, "09:00")).path("state").asString()).isEqualTo("WAITING_FOR_PHONE");
+    }
+
+    @Test
+    void aRejectedPhoneCanBeCorrectedWithAnotherSubmission() throws Exception {
+        var id = waitingForPhone();
+        phone(id, UUID.randomUUID(), "1234567");
+        phase(id, ReservationPhase.WAITING_FOR_RESULT);
+        assertThat(body(phone(id, UUID.randomUUID(), "7654321")).path("code").asString())
+                .isEqualTo("PHONE_SUBMISSION_ACTIVE");
+        publish("AdditionalInformationRejected", "rejected-" + id, "request-" + id);
+        phase(id, ReservationPhase.WAITING_FOR_PHONE);
+        var correction = UUID.randomUUID();
+        assertThat(phone(id, correction, "7654321").statusCode()).isEqualTo(202);
+        phase(id, ReservationPhase.WAITING_FOR_RESULT);
+        assertThat(phonesOf(hold().process())).extracting(value -> value.path("eventId").asString())
+                .hasSize(2).last().isEqualTo(correction.toString());
+        assertThat(body(get("/api/reservation-processes/" + id)).path("phoneRequestId").asString())
+                .isEqualTo(correction.toString());
+    }
+
+    @Test
+    void duplicatedEventsAreAppliedOnlyOnce() throws Exception {
+        var id = waitingForPhone();
+        var eventId = publish("AdditionalInformationRejected", "rejected-" + id, "request-" + id);
+        await().until(() -> count("SELECT COUNT(*) FROM reservation_processed_event WHERE event_id=?", eventId) == 1);
+        phone(id, UUID.randomUUID(), "1234567");
+        phase(id, ReservationPhase.WAITING_FOR_RESULT);
+        publish("AdditionalInformationRejected", eventId, "request-" + id);
+        publish("AppointmentConfirmed", "confirmed-" + id, "request-" + id);
+        phase(id, ReservationPhase.CONFIRMED);
+        assertThat(count("SELECT COUNT(*) FROM reservation_processed_event WHERE event_id=?", eventId)).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"AppointmentProcessExpired,EXPIRED", "AppointmentProcessInvalid,FAILED"})
+    void aFailedResultClosesTheProcessAndReleasesTheUser(String type, ReservationPhase expected) throws Exception {
+        var id = waitingForPhone();
+        publish(type, type + id, "request-" + id);
+        phase(id, expected);
+        publish("AppointmentConfirmed", "late-" + id, "request-" + id);
+        await().until(() -> count("SELECT COUNT(*) FROM reservation_processed_event WHERE event_id=?", "late-" + id) == 1);
+        assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(expected);
+        assertThat(start(UUID.randomUUID(), "10:00").statusCode()).isEqualTo(202);
+    }
+
+    @Test
+    void anEventThatCannotBeSavedIsDeliveredAgain() throws Exception {
+        var id = UUID.randomUUID();
+        start(id, "09:00");
+        jdbc.execute("RENAME TABLE reservation_processed_event TO unavailable_event");
+        try {
+            publish("AdditionalInformationRequested", "request-" + id, null);
+            Thread.sleep(5000);
+            assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.WAITING_FOR_REQUEST);
+        } finally {
+            jdbc.execute("RENAME TABLE unavailable_event TO reservation_processed_event");
+        }
+        phase(id, ReservationPhase.WAITING_FOR_PHONE);
+    }
+
+    @Test
+    void theOwnerCancelsAConfirmedReservation() throws Exception {
+        var id = confirmed();
+        assertThat(cancel(id, account()).statusCode()).isEqualTo(404);
+        assertThat(PROVIDERS.cancellations).hasValue(0);
+        assertThat(body(cancel(id, token)).path("state").asString()).isEqualTo("CANCELLED");
+        assertThat(cancel(id, token).statusCode()).isEqualTo(200);
+        assertThat(PROVIDERS.cancellations).hasValue(1);
+    }
+
+    @Test
+    void anUncertainCancellationIsCompletedByTheEvent() throws Exception {
+        var id = confirmed();
+        PROVIDERS.cancellationOverride.set(exchange -> TestIntegrationSupport.respond(exchange, 503, "{}"));
+        var response = cancel(id, token);
+        assertThat(response.statusCode()).isEqualTo(503);
+        assertThat(body(response).path("code").asString()).isEqualTo("CANCELLATION_UNCERTAIN");
+        assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.CONFIRMED);
+        publish("AppointmentCancelled", "cancelled-" + id, "request-" + id);
+        phase(id, ReservationPhase.CANCELLED);
+    }
+
+    @Test
+    void aPendingReservationCannotBeCancelled() throws Exception {
+        assertThat(body(cancel(waitingForPhone(), token)).path("code").asString())
+                .isEqualTo("CANCELLATION_NOT_ALLOWED");
+    }
+
+    @Test
+    void anotherUserCannotSeeOrChangeTheProcess() throws Exception {
+        var id = waitingForPhone();
+        token = account();
+        assertThat(get("/api/reservation-processes/" + id).statusCode()).isEqualTo(404);
+        assertThat(phone(id, UUID.randomUUID(), "1234567").statusCode()).isEqualTo(404);
+        var foreign = start(id, "09:00");
+        assertThat(foreign.statusCode()).isEqualTo(409);
+        assertThat(body(foreign).has("processId")).isFalse();
+        var own = body(get("/api/reservations?ownerId=1"));
+        assertThat(own.path("pending").isNull()).isTrue();
+        assertThat(own.path("history").path("totalElements").asInt()).isZero();
+    }
+
+    @Test
+    void anOverdueProcessExpiresWithoutCompletingTheInformation() throws Exception {
+        var id = waitingForPhone();
+        makeOverdue(id);
+        recovery.recoverPending();
+        phase(id, ReservationPhase.EXPIRED);
+    }
+
+    @Test
+    void recoveryRestoresAConfirmationWhoseEventWasLost() throws Exception {
+        var id = waitingForPhone();
+        phone(id, UUID.randomUUID(), "1234567");
+        phase(id, ReservationPhase.WAITING_FOR_RESULT);
+        var row = Map.of("reservationId", 8251, "reservationProcessId", hold().process(), "externalPatientId",
+                hold().patient(), "professionalId", 15, "appointmentDate", "2026-11-02", "startTime", "09:00:00",
+                "status", "CONFIRMED");
+        PROVIDERS.appointmentsOverride.set(exchange ->
+                TestIntegrationSupport.respond(exchange, 200, json.writeValueAsString(List.of(row))));
+        makeOverdue(id);
+        recovery.recoverPending();
+        phase(id, ReservationPhase.CONFIRMED);
+        assertThat(PROVIDERS.confirmations).hasValue(1);
+    }
+
+    @Test
+    void recoveryClosesAnIntentionThatNeverGotItsHold() throws Exception {
+        var id = UUID.randomUUID();
+        start(id, "09:00");
+        jdbc.update("UPDATE reservation_process SET phase='HOLD_PENDING', hold_id=NULL, central_process_id=NULL,"
+                + " expires_at=NULL, updated_at=updated_at - INTERVAL 1 HOUR WHERE id=?", id.toString());
+        recovery.recoverPending();
+        phase(id, ReservationPhase.FAILED);
+        assertThat(repository.find(id).orElseThrow().reasonCode())
+                .isEqualTo(ReservationFailure.HOLD_CREATION_UNCERTAIN.name());
+        assertThat(PROVIDERS.creates).hasValue(1);
+    }
+
+    @Test
+    void theHistoryIsPagedAndKeepsThePendingSeparate() throws Exception {
+        for (var time : List.of("09:00", "09:30", "10:00")) {
+            var id = UUID.randomUUID();
+            start(id, time);
+            repository.update(id, process -> process.fail(ReservationFailure.HOLD_EXPIRED, ReservationProcessTests.NOW)
+                    .toBuilder().phase(ReservationPhase.EXPIRED).closedAt(ReservationProcessTests.NOW).build());
+        }
+        var pending = UUID.randomUUID();
+        start(pending, "10:30");
+        var page = body(get("/api/reservations?page=1&size=2"));
+        assertThat(page.path("pending").path("processId").asString()).isEqualTo(pending.toString());
+        assertThat(page.path("history").path("content").size()).isEqualTo(1);
+        assertThat(page.path("history").path("content").get(0).path("startTime").asString()).isEqualTo("09:00:00");
+        assertThat(page.path("history").path("totalElements").asInt()).isEqualTo(3);
+        assertThat(page.path("history").path("totalPages").asInt()).isEqualTo(2);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"page=-1", "size=0", "size=101", "page=x", "page=2147483647&size=100"})
+    void invalidPagesAreRejected(String query) throws Exception {
+        assertThat(body(get("/api/reservations?" + query)).path("code").asString())
+                .isEqualTo("INVALID_RESERVATION_PAGE");
+    }
+
+    @Test
+    void aDatabaseFailureIsInformedAsUnavailable() throws Exception {
+        jdbc.execute("RENAME TABLE reservation_process TO unavailable_process");
+        try {
+            var response = get("/api/reservations");
+            assertThat(response.statusCode()).isEqualTo(503);
+            assertThat(body(response).path("code").asString()).isEqualTo("STORAGE_UNAVAILABLE");
+        } finally {
+            jdbc.execute("RENAME TABLE unavailable_process TO reservation_process");
+        }
+    }
 }

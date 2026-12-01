@@ -1,7 +1,6 @@
 package com.prog2.appointment.reservation.domain.ports.in;
 
-/** Recuperación autónoma de intenciones persistidas; no crea otra reserva ni requiere KMP. */
+/** CU-09. Pone al día los procesos que quedaron sin avanzar. */
 public interface RecoverReservationProcessesUseCase {
-    /** Procesa una pasada acotada de recibos asociables y procesos elegibles. */
-    void recoverDue();
+    void recoverPending();
 }

@@ -88,13 +88,13 @@ en la misma lectura vigente de Catálogo utilizada para validar la disponibilida
 Si falta alguna parte, el nombre sigue siendo opcional; no se modifican reservas anteriores.
 Los campos no aplicables pueden ser null. `phoneRequestId` identifica el último envío
 local, no el evento central; solo `canSubmitPhone=true` habilita otro envío ahora.
-`cancellation` es null o un objeto con `status` (`PENDING`/`RETRY_REQUIRED`) y el booleano `canRetry`.
-Solo `state=CANCELLED` acredita cancelación. El retry explícito usa el mismo POST;
-no hay motivo ni versión de ciclo que deba conservar el cliente.
+`cancellation` y `warningCode` se conservan por compatibilidad y hoy son siempre null.
+Solo `state=CANCELLED` acredita cancelación. Si la respuesta es incierta, el cliente puede
+repetir el mismo POST.
 
 El historial es `{content,page,size,totalElements,totalPages}`, ordenado por fecha y
 hora del turno descendentes y UUID ascendente para desempatar. El pendiente no cuenta
-en sus totales; ambas lecturas usan la misma instantánea SQL. No hay filtros ni orden
+en sus totales; ambos se leen en la misma transacción. No hay filtros ni orden
 configurable. No certifica frescura central ni importa reservas sin asociación local.
 
 ### Errores
@@ -102,8 +102,7 @@ configurable. No certifica frescura central ni importa reservas sin asociación 
 Las respuestas de usuario/reservas usan `Cache-Control: no-store`. Errores con
 `application/problem+json`, `status`, `title`, `code`, `instance`; leer HTTP/`code`,
 no `detail`. Validación de usuario añade nombres/códigos de campos, nunca valores.
-El problema de inicio puede incluir `processId` propio o `recheckAt` de una ocupación
-HELD observada, sin acreditar que ese hold pertenezca al usuario.
+El problema de inicio puede incluir el `processId` propio.
 
 | HTTP | Casos y códigos principales |
 | --- | --- |
@@ -112,10 +111,10 @@ HELD observada, sin acreditar que ese hold pertenezca al usuario.
 | 403 | `ACCESS_DENIED`, identidad válida sin permisos. |
 | 404 | `PROFESSIONAL_NOT_FOUND` o `RESERVATION_PROCESS_NOT_FOUND` (también ajeno). |
 | 409 | `ACTIVE_RESERVATION_PROCESS`, `REQUEST_ID_CONFLICT`, `SLOT_NOT_AVAILABLE`, `HOLD_EXPIRED`, `CONFIRMATION_REJECTED`, `PHONE_NOT_REQUESTED`, `PHONE_SUBMISSION_ACTIVE`, `PHONE_WINDOW_CLOSED`, `CANCELLATION_NOT_ALLOWED`. |
-| 503 | `USER_REGISTRATION_UNAVAILABLE`, `AUTHENTICATION_UNAVAILABLE`, `CATALOG_NOT_CURRENT`, `CATALOG_UNAVAILABLE`, `OCCUPANCIES_UNAVAILABLE`, `TECHNICAL_INTEGRATION_UNAVAILABLE`, `MESSAGING_NOT_READY`, `STORAGE_UNAVAILABLE` o resultado central incierto. No afirma rollback. |
+| 503 | `USER_REGISTRATION_UNAVAILABLE`, `AUTHENTICATION_UNAVAILABLE`, `CATALOG_NOT_CURRENT`, `CATALOG_UNAVAILABLE`, `OCCUPANCIES_UNAVAILABLE` (disponibilidad), `TECHNICAL_INTEGRATION_UNAVAILABLE`, `STORAGE_UNAVAILABLE` o resultado central incierto. No afirma rollback. |
 | 500 | `INTERNAL_ERROR`, respuesta genérica sin secretos. |
 
-Un aviso de cancelación no sustituye el estado funcional conocido. Un 401 central
+Un 401 central
 invalida el acceso técnico usado; no se presenta como credencial incorrecta del usuario.
 
 ## Contrato protegido con Catálogo
@@ -133,7 +132,7 @@ La lectura de agenda debe ser `CURRENT`, copia disponible, versiones iguales no
 negativas y marcas coherentes, todo en la misma respuesta. Los datos descriptivos
 adicionales no forman una réplica en Turnos. La credencial de servicio se firma nueva
 por consulta. El acceso técnico central se adquiere al arranque, se conserva en memoria
-y puede readquirirse bajo demanda; ver [ciclo de vida y limitaciones](ARQUITECTURA.md#recovery-cancelación-y-límites-operativos).
+y puede readquirirse bajo demanda; ver [ciclo de vida y limitaciones](ARQUITECTURA.md#recuperación-cancelación-y-límites-operativos).
 
 ## REST y Kafka con cátedra
 
@@ -158,7 +157,7 @@ siempre `reservationProcessId`; `eventId` es la idempotencia funcional.
 | Cátedra → Turnos | `AdditionalInformationRejected` | Permite corregir antes del plazo, no es fallo terminal. |
 | Cátedra → Turnos | `AppointmentConfirmed` | Correlaciona reserva y confirma. |
 | Cátedra → Turnos | `AppointmentProcessExpired` | Cierra por expiración acreditada. |
-| Cátedra → Turnos | `AppointmentProcessInvalid` | Detiene progreso incompatible y requiere reconciliación. |
+| Cátedra → Turnos | `AppointmentProcessInvalid` | Cierra el proceso como fallido. |
 | Cátedra → Turnos | `AppointmentCancelled` | Acredita cancelación, sin reabrirla por confirmación tardía. |
 
 El sobre usa `eventId`, `eventType`, `schemaVersion=1`, `reservationProcessId`,

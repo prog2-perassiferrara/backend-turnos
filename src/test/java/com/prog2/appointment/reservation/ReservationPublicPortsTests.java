@@ -42,7 +42,7 @@ class ReservationPublicPortsTests {
                         failure -> {
                             assertThat(failure.failure())
                                     .isEqualTo(ReservationFailure.PROFILE_NOT_RESERVABLE);
-                            assertThat(failure.attempted()).isFalse();
+                            assertThat(failure.definitive()).isTrue();
                         });
     }
 

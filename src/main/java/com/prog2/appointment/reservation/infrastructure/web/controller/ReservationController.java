@@ -16,8 +16,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 
 import java.util.UUID;
 import com.prog2.appointment.reservation.domain.ports.in.CancelReservationUseCase;
-import com.prog2.appointment.reservation.domain.model.ReservationStatus;
-import com.prog2.appointment.reservation.domain.enums.CancellationState;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import com.prog2.appointment.reservation.domain.ports.in.SubmitReservationPhoneUseCase;
@@ -103,7 +101,7 @@ public final class ReservationController {
         @ApiResponse(responseCode = "403", ref = FORBIDDEN_RESPONSE)
         @ApiResponse(responseCode = "400", description = "INVALID_RESERVATION_SELECTION o PROFILE_NOT_RESERVABLE", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
         @ApiResponse(responseCode = "409", description = "ACTIVE_RESERVATION_PROCESS, REQUEST_ID_CONFLICT, SLOT_NOT_AVAILABLE, HOLD_EXPIRED o CONFIRMATION_REJECTED", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
-        @ApiResponse(responseCode = "503", description = "HOLD_CREATION_UNCERTAIN, CONFIRMATION_UNCERTAIN, CATALOG_UNAVAILABLE, OCCUPANCIES_UNAVAILABLE, TECHNICAL_INTEGRATION_UNAVAILABLE, MESSAGING_NOT_READY o STORAGE_UNAVAILABLE", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
+        @ApiResponse(responseCode = "503", description = "HOLD_CREATION_UNCERTAIN, CONFIRMATION_UNCERTAIN, CATALOG_UNAVAILABLE, TECHNICAL_INTEGRATION_UNAVAILABLE o STORAGE_UNAVAILABLE", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
         @ApiResponse(responseCode = "500", description = "INTERNAL_ERROR", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
         @PostMapping(path = "/api/reservation-processes", produces = MediaType.APPLICATION_JSON_VALUE)
         public ResponseEntity<ReservationProcessResponse> start(
@@ -164,13 +162,11 @@ public final class ReservationController {
         }
 
         /**
-         * @return estado conocido e intención propia; 202 no acredita liberación
-         *         central
+         * @return reserva cancelada
          */
-        @Operation(summary = "Cancelar reserva propia", description = "JWT de usuario. Registra la intención de cancelación; 202 indica un intento pendiente y no acredita la liberación central.", tags = {
+        @Operation(summary = "Cancelar reserva propia", description = "JWT de usuario. Cancela en cátedra y después localmente. Repetirla devuelve el mismo resultado.", tags = {
                         "Reservas propias" })
-        @ApiResponse(responseCode = "202", description = "Cancelación pendiente de reconciliación.", useReturnTypeSchema = true)
-        @ApiResponse(responseCode = "200", description = "Estado conocido sin cancelación pendiente.", useReturnTypeSchema = true)
+        @ApiResponse(responseCode = "200", description = "Reserva cancelada.", useReturnTypeSchema = true)
         @ApiResponse(responseCode = "401", ref = UNAUTHORIZED_RESPONSE)
         @ApiResponse(responseCode = "403", ref = FORBIDDEN_RESPONSE)
         @ApiResponse(responseCode = "404", description = "RESERVATION_PROCESS_NOT_FOUND", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
@@ -180,14 +176,7 @@ public final class ReservationController {
         @PostMapping(path = "/api/reservation-processes/{processId}/cancel", produces = MediaType.APPLICATION_JSON_VALUE)
         public ResponseEntity<ReservationProcessResponse> cancel(@AuthenticationPrincipal Jwt jwt,
                         @PathVariable UUID processId) {
-                return cancellationResponse(cancel.cancel(Long.parseLong(jwt.getSubject()), processId));
+                return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                                .body(mapper.toResponse(cancel.cancel(Long.parseLong(jwt.getSubject()), processId)));
         }
-
-        private ResponseEntity<ReservationProcessResponse> cancellationResponse(ReservationStatus status) {
-                var progress = status.process().cancellation();
-                boolean pending = progress != null && progress == CancellationState.PENDING;
-                return ResponseEntity.status(pending ? HttpStatus.ACCEPTED : HttpStatus.OK)
-                                .cacheControl(CacheControl.noStore()).body(mapper.toResponse(status));
-        }
-
 }

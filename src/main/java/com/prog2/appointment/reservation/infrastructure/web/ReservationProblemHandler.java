@@ -15,7 +15,8 @@ import com.prog2.appointment.reservation.application.exception.ReservationOperat
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
 import com.prog2.appointment.reservation.domain.exception.ReservationConflictException;
 import com.prog2.appointment.reservation.domain.exception.ReservationGatewayException;
-import com.prog2.appointment.reservation.domain.exception.ReservationStorageException;
+import org.springframework.dao.DataAccessException;
+import org.springframework.transaction.TransactionException;
 import com.prog2.appointment.reservation.infrastructure.web.controller.ReservationController;
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -25,7 +26,7 @@ public final class ReservationProblemHandler {
     @ExceptionHandler(ReservationOperationException.class)
     ResponseEntity<ProblemDetail> operation(
             ReservationOperationException failure, HttpServletRequest request) {
-        return problem(failure.failure(), failure.processId(), request, failure.recheckAt());
+        return problem(failure.failure(), failure.processId(), request);
     }
 
     @ExceptionHandler(ReservationGatewayException.class)
@@ -34,14 +35,10 @@ public final class ReservationProblemHandler {
         return problem(failure.failure(), null, request);
     }
 
-    @ExceptionHandler(ReservationStorageException.class)
+    /** Fallo de base o escritura simultánea. El cliente puede repetir el pedido con el mismo UUID. */
+    @ExceptionHandler({DataAccessException.class, TransactionException.class, ReservationConflictException.class})
     ResponseEntity<ProblemDetail> storage(HttpServletRequest request) {
         return problem(ReservationFailure.STORAGE_UNAVAILABLE, null, request);
-    }
-
-    @ExceptionHandler(ReservationConflictException.class)
-    ResponseEntity<ProblemDetail> conflict(HttpServletRequest request) {
-        return problem(ReservationFailure.REQUEST_ID_CONFLICT, null, request);
     }
 
     @ExceptionHandler({
@@ -60,15 +57,9 @@ public final class ReservationProblemHandler {
     }
 
     private static ResponseEntity<ProblemDetail> problem(
-            ReservationFailure failure, UUID processId, HttpServletRequest request) {
-        return problem(failure, processId, request, null);
-    }
-
-    private static ResponseEntity<ProblemDetail> problem(
             ReservationFailure failure,
             UUID processId,
-            HttpServletRequest request,
-            java.time.Instant recheckAt) {
+            HttpServletRequest request) {
         HttpStatus status =
                 switch (failure) {
                     case INVALID_RESERVATION_PAGE,
@@ -96,9 +87,6 @@ public final class ReservationProblemHandler {
         body.setProperty("code", failure.name());
         if (processId != null) {
             body.setProperty("processId", processId.toString());
-        }
-        if (recheckAt != null) {
-            body.setProperty("recheckAt", recheckAt);
         }
         return ResponseEntity.status(status)
                 .cacheControl(CacheControl.noStore())

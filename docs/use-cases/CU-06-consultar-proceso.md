@@ -50,4 +50,4 @@
 
 **Fuentes:** [enunciado, secciones 7 y 8](../../../PROJECT_STATEMENT-v1.md); [anexo, sección 18](../../../INTEGRATION_REFERENCE-v2.md); [decisiones registradas](README.md).
 
-**Contrato vigente:** [API propia](../CONTRATOS.md#api-propia-de-turnos) y [FSM](../ARQUITECTURA.md#flujo-y-fsm-actuales). No existe abandono funcional.
+**Contrato vigente:** [API propia](../CONTRATOS.md#api-propia-de-turnos) y [FSM](../ARQUITECTURA.md#flujo-y-fases). No existe abandono funcional.

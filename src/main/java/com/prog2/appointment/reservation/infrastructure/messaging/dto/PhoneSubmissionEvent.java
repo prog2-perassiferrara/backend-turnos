@@ -16,18 +16,10 @@ public record PhoneSubmissionEvent(
         Map<String, String> information,
         Instant occurredAt,
         int schemaVersion) {
-    public static PhoneSubmissionEvent from(PhoneSubmission phone) {
-        var event = phone.event();
-        return new PhoneSubmissionEvent(
-                phone.id().toString(),
-                "AdditionalInformationSubmitted",
-                event.groupId(),
-                event.centralProcessId(),
-                event.holdId(),
-                event.requestEventId(),
-                Map.of("phoneNumber", event.phoneNumber()),
-                event.occurredAt(),
-                1);
+    public static PhoneSubmissionEvent from(PhoneSubmission phone, String groupId) {
+        return new PhoneSubmissionEvent(phone.id().toString(), "AdditionalInformationSubmitted", groupId,
+                phone.centralProcessId(), phone.holdId(), phone.requestEventId(),
+                Map.of("phoneNumber", phone.phoneNumber()), phone.occurredAt(), 1);
     }
 
     @Override

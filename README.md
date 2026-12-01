@@ -61,11 +61,9 @@ cuenta registrada manualmente, cuya sesión de cátedra administra Catálogo.
 | `AVAILABILITY_TIME_ZONE` | Opcional, zona de atención; por defecto `America/Argentina/Buenos_Aires`, independiente de la del dispositivo/contenedor. |
 | `AVAILABILITY_HTTP_TIMEOUT` | Opcional, conexión/lectura para agenda y ocupaciones, incluida la consulta ante un hold incierto. Por defecto `5s`; total por proveedor de `10s`. |
 | `RESERVATION_HTTP_TIMEOUT` | Opcional, conexión/lectura de los POST y la consulta de reservas, `5s`; total por llamada de hasta `10s`. Sin replay del transporte. |
-| `RESERVATION_ATTEMPTS` | Opcional, presupuesto de recepción Kafka y de publicación por ciclo, `3` intentos en total; admite 1 a 10. La creación de un hold permite como máximo un POST adicional tras verificar que el horario no está ocupado. |
-| `RESERVATION_RETRY_DELAY` | Opcional, pausa entre intentos Kafka y ciclos de recuperación, `5s`. |
-| `RESERVATION_PHONE_PUBLISH_TIMEOUT` | Opcional, metadata más bloqueo de envío, y espera de ACK: `5s` por presupuesto, hasta `10s` en total. |
-| `RESERVATION_RESULT_VERIFICATION_DELAY` | Opcional, espera desde el ACK sin resultado antes de la revisión automática por REST, `30s`. |
-| `RESERVATION_PREPARATION_COOLDOWN` | Opcional, demora inicial de revisión de procesos y pausa tras agotar un ciclo de publicación de teléfono, `30s`. |
+| `RESERVATION_PHONE_PUBLISH_TIMEOUT` | Opcional, espera del ACK de Kafka al publicar el teléfono, `5s`. |
+| `RESERVATION_OUTBOX_INTERVAL` | Opcional, pausa entre vueltas de publicación de teléfonos, `5s`. |
+| `RESERVATION_RECOVERY_INTERVAL` | Opcional, pausa entre revisiones de procesos pendientes, `30s`. |
 
 Los puertos por defecto difieren de Catálogo (8080/3306) para ejecutar ambos juntos.
 Si están ocupados, cambiarlos en `.env`. Los contenedores de Turnos utilizan su propia
@@ -253,13 +251,11 @@ permanecer desactivado para evitar duplicarlo con el scanner de CI.
   503 y luego realizarse nuevamente. Credenciales de servicio, permisos o configuración
   inválidos requieren corregir la causa y reiniciar Turnos. Si Catálogo perdió su
   sesión central, primero se debe recuperar allí siguiendo su procedimiento operativo.
-- La búsqueda central `find` recorre hasta tres páginas de 100. Devuelve coincidencias
-  exactas en páginas válidas; no encontrar no demuestra inexistencia ni liberación.
-- Un commit JDBC incierto no se rescata como éxito inmediato: si era el checkpoint,
-  no se dispara el POST; recovery relee/reconcilia lo persistido. Un fallo al guardar
-  un resultado no deshace el efecto central ya enviado.
-- Cancelación tiene hasta tres POST por ejecución, con consulta previa; no conserva
-  un presupuesto exacto entre reinicios. Un retry explícito puede abrir otro intento.
+- La consulta central recorre hasta cinco páginas de 100. Si quedan páginas sin leer,
+  no se afirma que la reserva no exista.
+- Si falla el guardado de un resultado, el efecto central ya enviado no se deshace: se
+  conoce por Kafka o por la recuperación.
+- Una reserva que quedó en `HELD` sin confirmar ocupa el pendiente del usuario hasta vencer.
 - GET/List propios muestran estado durable local, sin certificar frescura central.
   No hay importación de reservas sin asociación local ni abandono funcional.
 - Un ensayo controlado no acredita el circuito real completo de cátedra. Solicitud

@@ -1,42 +1,43 @@
 package com.prog2.appointment.reservation.application.usecases;
 
-import lombok.RequiredArgsConstructor;
+import com.prog2.appointment.reservation.domain.exception.ReservationConflictException;
 import com.prog2.appointment.reservation.domain.exception.ReservationGatewayException;
-import com.prog2.appointment.reservation.domain.exception.ReservationStorageException;
+import com.prog2.appointment.reservation.domain.model.PhoneSubmission;
+import com.prog2.appointment.reservation.domain.model.ReservationProcess;
 import com.prog2.appointment.reservation.domain.ports.in.PublishPendingPhonesUseCase;
 import com.prog2.appointment.reservation.domain.ports.out.PhonePublicationGateway;
+import com.prog2.appointment.reservation.domain.ports.out.PhoneSubmissionOutbox;
 import com.prog2.appointment.reservation.domain.ports.out.ReservationProcessRepository;
-
 import java.time.Clock;
-import java.time.Duration;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
 
-/** Procesa lotes pequeños; registra cada intención antes de cruzar la frontera Kafka. */
+/**
+ * Publica los teléfonos del outbox. Si falla, la próxima vuelta usa el mismo eventId hasta que venza el
+ * plazo. Si Turnos cae después del ACK, se publica otra vez y cátedra ignora el duplicado.
+ */
+@Slf4j
+@Component
 @RequiredArgsConstructor
-public final class PublishPendingPhonesUseCaseImpl implements PublishPendingPhonesUseCase {
+public class PublishPendingPhonesUseCaseImpl implements PublishPendingPhonesUseCase {
+    private final PhoneSubmissionOutbox outbox;
     private final ReservationProcessRepository repository;
     private final PhonePublicationGateway publisher;
     private final Clock clock;
-    private final int attempts;
-    private final Duration retry;
-    private final Duration cooldown;
 
     @Override
     public void publishPending() {
-        for (var id : repository.duePhones(clock.instant(), 10)) {
-            if (Thread.currentThread().isInterrupted()) {
-                return;
-            }
-            try {
-                var pending =
-                        repository.beginPhonePublication(
-                                id, clock.instant(), attempts, retry, cooldown);
-                if (pending.isPresent()) {
-                    publisher.publish(pending.get());
-                    repository.phonePublished(id, clock.instant());
-                }
-            } catch (ReservationGatewayException | ReservationStorageException _) {
-                // El próximo intento ya está persistido; jamás cambiar el ID ante un ACK incierto.
-            }
+        outbox.findUnpublished(clock.instant()).forEach(this::publish);
+    }
+
+    private void publish(PhoneSubmission submission) {
+        try {
+            publisher.publish(submission);
+            outbox.markPublished(submission.id(), clock.instant());
+            repository.update(submission.processId(), ReservationProcess::phonePublished);
+        } catch (ReservationGatewayException | ReservationConflictException _) {
+            log.warn("Phone {} publication incomplete, it will be reviewed", submission.id());
         }
     }
 }
