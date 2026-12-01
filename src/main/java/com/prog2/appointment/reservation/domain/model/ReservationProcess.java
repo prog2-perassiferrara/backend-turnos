@@ -30,6 +30,8 @@ public record ReservationProcess(
         Instant closedAt,
         ProfessionalName professionalName) {
 
+    private static final String HOLD_EXPIRED = ReservationFailure.HOLD_EXPIRED.name();
+
     /** Margen después del vencimiento para recibir un resultado que ya estaba en camino. */
     private static final Duration EXPIRATION_GRACE = Duration.ofMinutes(1);
 
@@ -91,7 +93,7 @@ public record ReservationProcess(
         return switch (action.type()) {
             case PHONE_REQUESTED -> requestPhone(action.correlation().eventId());
             case PHONE_REJECTED -> moveTo(WAITING_FOR_PHONE, "PHONE_REJECTED", null);
-            case EXPIRED -> moveTo(EXPIRED, "HOLD_EXPIRED", now);
+            case EXPIRED -> moveTo(EXPIRED, HOLD_EXPIRED, now);
             case INVALID -> moveTo(FAILED, "PROCESS_INVALID", now);
             case CONFIRMED -> close(CONFIRMED, action.reservationId(), null, now);
             case CANCELLED -> close(CANCELLED, action.reservationId(), null, now);
@@ -134,13 +136,13 @@ public record ReservationProcess(
     private ReservationProcess closeFailed(long reservation, Instant now) {
         return now.isBefore(hold.expiresAt())
                 ? close(FAILED, reservation, "CENTRAL_PROCESS_FAILED", now)
-                : close(EXPIRED, reservation, "HOLD_EXPIRED", now);
+                : close(EXPIRED, reservation, HOLD_EXPIRED, now);
     }
 
     /** Vence un hold que no tuvo otro resultado dentro del plazo. */
     public ReservationProcess expireIfOverdue(Instant now) {
         boolean overdue = hold != null && now.isAfter(hold.expiresAt().plus(EXPIRATION_GRACE));
-        return overdue && !phase.isFinal() ? moveTo(EXPIRED, "HOLD_EXPIRED", now) : this;
+        return overdue && !phase.isFinal() ? moveTo(EXPIRED, HOLD_EXPIRED, now) : this;
     }
 
     public ReservationProcess cancel(Instant now) {

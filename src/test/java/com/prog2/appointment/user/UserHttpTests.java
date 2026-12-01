@@ -50,7 +50,6 @@ import com.prog2.appointment.user.domain.ports.in.AuthenticateUserUseCase;
 import com.prog2.appointment.user.domain.ports.out.UserAccountRepository;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.awaitility.Awaitility.await;
 
 /**
  * HTTP, SQL, concurrencia y fallos de commit reales, sin .env, base de desarrollo ni servicios de

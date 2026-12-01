@@ -60,9 +60,7 @@ public class WebClientAppointmentHoldAdapter implements AppointmentHoldGateway {
                             ? response.bodyToMono(HoldResponse.class)
                             : HttpTransport.failure(response, (status, code) -> {
                                 if (status == 401) access.reject(token);
-                                var rejected = rejection.apply(status, code);
-                                return new ReservationGatewayException(
-                                        rejected == null ? uncertain : rejected, rejected != null);
+                                return failure(rejection.apply(status, code), uncertain);
                             }))
                     .block(HttpTransport.MAX_WAIT);
             if (result != null) return result;
@@ -72,6 +70,12 @@ public class WebClientAppointmentHoldAdapter implements AppointmentHoldGateway {
             // Timeout, corte o cuerpo ilegible: el resultado no se conoce.
         }
         throw new ReservationGatewayException(uncertain, false);
+    }
+
+    /** @param rejected motivo del rechazo, o null si el resultado no se conoce */
+    private static ReservationGatewayException failure(ReservationFailure rejected, ReservationFailure uncertain) {
+        return rejected == null ? new ReservationGatewayException(uncertain, false)
+                : new ReservationGatewayException(rejected, true);
     }
 
     private String token() {

@@ -18,6 +18,7 @@ import com.prog2.appointment.reservation.infrastructure.client.adapter.WebClient
 import java.net.URI;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,7 +31,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 /** Clientes REST contra un servidor ficticio: contrato, rechazos e incertidumbre, siempre con un solo intento. */
 @Timeout(15)
 class ReservationGatewayTests {
-    private final ReservationTestSupport providers = new ReservationTestSupport(() -> "fictional:9092");
+    private final ReservationTestSupport providers = new ReservationTestSupport();
     private final TechnicalAccessUseCase access = mock();
     private WebClientAppointmentHoldAdapter holds;
     private WebClientCentralAppointmentAdapter central;
@@ -95,15 +96,17 @@ class ReservationGatewayTests {
 
     @Test
     void aTimeoutDoesNotProveThatTheHoldFailed() {
+        var release = new CountDownLatch(1);
         providers.createOverride.set(_ -> {
             try {
-                Thread.sleep(1500);
+                release.await();
             } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
             }
         });
         fails(ReservationFailure.HOLD_CREATION_UNCERTAIN, false, () -> holds.create(creating()));
         assertThat(providers.creates).hasValue(1);
+        release.countDown();
     }
 
     @Test

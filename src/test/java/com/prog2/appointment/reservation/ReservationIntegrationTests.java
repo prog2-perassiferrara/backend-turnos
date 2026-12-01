@@ -69,7 +69,7 @@ class ReservationIntegrationTests {
     @Container
     static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka-native:3.8.0");
 
-    static final ReservationTestSupport PROVIDERS = new ReservationTestSupport(KAFKA::getBootstrapServers);
+    static final ReservationTestSupport PROVIDERS = new ReservationTestSupport();
     static final String PASSWORD = "fictional-reservation-password";
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -171,6 +171,11 @@ class ReservationIntegrationTests {
     private void phase(UUID id, ReservationPhase expected) {
         await().atMost(Duration.ofSeconds(20)).untilAsserted(
                 () -> assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(expected));
+    }
+
+    private void staysWaitingForRequest(UUID id, Duration time) {
+        await().during(time).atMost(time.plusSeconds(3)).untilAsserted(() -> assertThat(
+                repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.WAITING_FOR_REQUEST));
     }
 
     private ReservationTestSupport.Hold hold() {
@@ -434,8 +439,7 @@ class ReservationIntegrationTests {
         jdbc.execute("RENAME TABLE reservation_processed_event TO unavailable_event");
         try {
             publish("AdditionalInformationRequested", "request-" + id, null);
-            Thread.sleep(5000);
-            assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.WAITING_FOR_REQUEST);
+            staysWaitingForRequest(id, Duration.ofSeconds(5));
         } finally {
             jdbc.execute("RENAME TABLE unavailable_event TO reservation_processed_event");
         }
@@ -451,8 +455,7 @@ class ReservationIntegrationTests {
                 + id + "')");
         try {
             publish("AdditionalInformationRequested", "request-" + id, null);
-            Thread.sleep(2000);
-            assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.WAITING_FOR_REQUEST);
+            staysWaitingForRequest(id, Duration.ofSeconds(2));
         } finally {
             jdbc.execute("ALTER TABLE reservation_processed_event DROP CHECK rejected_event");
         }

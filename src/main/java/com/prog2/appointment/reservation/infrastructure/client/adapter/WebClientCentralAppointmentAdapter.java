@@ -77,15 +77,8 @@ public class WebClientCentralAppointmentAdapter implements CentralAppointmentGat
                     .exchangeToMono(response -> response.statusCode().value() == 200
                             ? response.bodyToMono(CancellationResponse.class)
                             : HttpTransport.<CancellationResponse>failure(response, (status, _) -> {
-                                if (status == 401) {
-                                    access.reject(token);
-                                    return new ReservationGatewayException(
-                                            ReservationFailure.TECHNICAL_INTEGRATION_UNAVAILABLE, false);
-                                }
-                                boolean rejected = status >= 400 && status < 500;
-                                return new ReservationGatewayException(rejected
-                                        ? ReservationFailure.CANCELLATION_REJECTED
-                                        : ReservationFailure.CANCELLATION_UNCERTAIN, rejected);
+                                if (status == 401) access.reject(token);
+                                return cancellationFailure(status);
                             }))
                     .block(HttpTransport.MAX_WAIT);
             if (result != null && "CANCELLED".equals(result.status())
@@ -96,6 +89,15 @@ public class WebClientCentralAppointmentAdapter implements CentralAppointmentGat
             // Timeout, corte o acceso técnico no disponible: el resultado no se conoce.
         }
         throw new ReservationGatewayException(ReservationFailure.CANCELLATION_UNCERTAIN, false);
+    }
+
+    private static ReservationGatewayException cancellationFailure(int status) {
+        if (status == 401) {
+            return new ReservationGatewayException(ReservationFailure.TECHNICAL_INTEGRATION_UNAVAILABLE, false);
+        }
+        return status >= 400 && status < 500
+                ? new ReservationGatewayException(ReservationFailure.CANCELLATION_REJECTED, true)
+                : new ReservationGatewayException(ReservationFailure.CANCELLATION_UNCERTAIN, false);
     }
 
     private static ReservationGatewayException unavailable() {
