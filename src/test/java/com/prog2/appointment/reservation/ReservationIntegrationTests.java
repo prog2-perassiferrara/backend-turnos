@@ -17,7 +17,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -78,7 +77,7 @@ class ReservationIntegrationTests {
         @Bean
         @Primary
         Clock fixedClock() {
-            return Clock.fixed(ReservationProcessTests.NOW, ZoneOffset.UTC);
+            return Clock.fixed(ReservationProcessTests.NOW, TestIntegrationSupport.ZONE);
         }
     }
 
@@ -441,6 +440,40 @@ class ReservationIntegrationTests {
             jdbc.execute("RENAME TABLE unavailable_event TO reservation_processed_event");
         }
         phase(id, ReservationPhase.WAITING_FOR_PHONE);
+    }
+
+    @Test
+    void theEventAndTheProcessAreSavedTogetherOrNotAtAll() throws Exception {
+        var id = UUID.randomUUID();
+        start(id, "09:00");
+        // El proceso se puede actualizar, pero el eventId no se puede registrar.
+        jdbc.execute("ALTER TABLE reservation_processed_event ADD CONSTRAINT rejected_event CHECK (event_id <> 'request-"
+                + id + "')");
+        try {
+            publish("AdditionalInformationRequested", "request-" + id, null);
+            Thread.sleep(2000);
+            assertThat(repository.find(id).orElseThrow().phase()).isEqualTo(ReservationPhase.WAITING_FOR_REQUEST);
+        } finally {
+            jdbc.execute("ALTER TABLE reservation_processed_event DROP CHECK rejected_event");
+        }
+        phase(id, ReservationPhase.WAITING_FOR_PHONE);
+    }
+
+    @Test
+    void thePhoneAndTheProcessAreSavedTogetherOrNotAtAll() throws Exception {
+        var id = waitingForPhone();
+        var request = UUID.randomUUID();
+        // El teléfono se puede guardar, pero el proceso no puede avanzar.
+        jdbc.execute("ALTER TABLE reservation_process ADD CONSTRAINT rejected_phase CHECK (id <> '" + id
+                + "' OR phase <> 'PHONE_QUEUED')");
+        try {
+            assertThat(phone(id, request, "1234567").statusCode()).isEqualTo(503);
+            assertThat(count("SELECT COUNT(*) FROM reservation_phone_submission WHERE process_id=?", id.toString()))
+                    .isZero();
+        } finally {
+            jdbc.execute("ALTER TABLE reservation_process DROP CHECK rejected_phase");
+        }
+        assertThat(phone(id, request, "1234567").statusCode()).isEqualTo(202);
     }
 
     @Test

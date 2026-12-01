@@ -57,11 +57,8 @@ cuenta registrada manualmente, cuya sesión de cátedra administra Catálogo.
 | `JWT_PRIVATE_KEY_PATH` | Archivo externo PKCS#8 de privada RSA, al menos 2048 bits. En Compose es la ruta del host que se monta dentro del contenedor. |
 | `CORS_ALLOWED_ORIGINS` | Opcional, orígenes web HTTP(S) separados por comas. Vacío por defecto; no admite comodines. Android nativo y llamadas entre backends no requieren un origen web. |
 | `API_DOCS_ENABLED` | Opcional, `false` por defecto. Habilita OpenAPI y Swagger UI solo para lectura anónima; no amplía el acceso a las APIs de negocio ni cambia la autenticación JWT. |
-| `TECHNICAL_INTEGRATION_HTTP_TIMEOUT` | Opcional, conexión/lectura de los clientes de integración con Catálogo y cátedra, `5s`; total por llamada de `10s`. No afecta los presupuestos propios de disponibilidad o reservas. |
+| `HTTP_TIMEOUT` | Opcional, conexión y lectura de los pedidos a Catálogo y cátedra, `5s`; total por pedido de `10s`. |
 | `AVAILABILITY_TIME_ZONE` | Opcional, zona de atención; por defecto `America/Argentina/Buenos_Aires`, independiente de la del dispositivo/contenedor. |
-| `AVAILABILITY_HTTP_TIMEOUT` | Opcional, conexión/lectura para agenda y ocupaciones, incluida la consulta ante un hold incierto. Por defecto `5s`; total por proveedor de `10s`. |
-| `RESERVATION_HTTP_TIMEOUT` | Opcional, conexión/lectura de los POST y la consulta de reservas, `5s`; total por llamada de hasta `10s`. Sin replay del transporte. |
-| `RESERVATION_PHONE_PUBLISH_TIMEOUT` | Opcional, espera del ACK de Kafka al publicar el teléfono, `5s`. |
 | `RESERVATION_OUTBOX_INTERVAL` | Opcional, pausa entre vueltas de publicación de teléfonos, `5s`. |
 | `RESERVATION_RECOVERY_INTERVAL` | Opcional, pausa entre revisiones de procesos pendientes, `30s`. |
 
@@ -129,9 +126,8 @@ curl --fail --connect-timeout 2 --max-time 3 --retry 30 --retry-delay 2 --retry-
 
 Al aplicar por primera vez esta configuración de redes, `up` recrea los backends
 cuando detecta el cambio. `restart` por sí solo no aplica cambios de configuración.
-Si Catálogo aún no dispone de sesión y se agotan los intentos iniciales, Turnos
-puede readquirir el acceso cuando vuelva a necesitarlo. Cuando Catálogo ofrezca un
-JWT utilizable, el siguiente intento habilita las operaciones técnicas sin reiniciar Turnos.
+Si Catálogo aún no dispone de sesión, Turnos inicia igual y vuelve a pedir el acceso
+en cada operación que lo necesita, sin reiniciar.
 
 Usar el puerto configurado en `APP_PORT` si se modificó. Con base accesible,
 health devuelve HTTP 200 y únicamente `{"status":"UP"}`. Es salud técnica:
@@ -219,12 +215,12 @@ Informes: `target/surefire-reports/`; cobertura JaCoCo XML/HTML:
 `target/site/jacoco/jacoco.xml` e `index.html`. Para repetir solo un área:
 
 ```bash
-./mvnw -B -ntp -Dtest=CentralAppointmentGatewayTests,ReservationCancellationIntegrationTests test
+./mvnw -B -ntp -Dtest=ReservationGatewayTests,ReservationIntegrationTests test
 ```
 
 La suite cubre usuarios/JWT, contratos HTTP, disponibilidad, REST + Kafka, SQL,
-idempotencia, concurrencia, commit incierto, reinicios, outbox, cancelación y
-migraciones históricas. No editar migraciones aplicadas; Hibernate solo valida.
+idempotencia, concurrencia, atomicidad, reentrega, outbox, cancelación y la migración
+de datos existentes. No editar migraciones aplicadas; Hibernate solo valida.
 Las pruebas con proveedores ficticios no sustituyen la validación real contra cátedra.
 
 ## CI y calidad
@@ -245,12 +241,9 @@ permanecer desactivado para evitar duplicarlo con el scanner de CI.
 ## Límites operativos
 
 - Health `UP` es técnico, no acredita vigencia de Catálogo ni preparación Kafka.
-- Tras un fallo transitorio, vencimiento o 401 central, una operación que necesita
-  acceso puede disparar un intento en segundo plano. Hay un intento a la vez y una
-  pausa mínima de 5 s entre ciclos. Una consulta durante la readquisición puede devolver
-  503 y luego realizarse nuevamente. Credenciales de servicio, permisos o configuración
-  inválidos requieren corregir la causa y reiniciar Turnos. Si Catálogo perdió su
-  sesión central, primero se debe recuperar allí siguiendo su procedimiento operativo.
+- Si falta el acceso técnico, venció o cátedra lo rechazó, la siguiente operación que lo
+  necesita lo pide a Catálogo. Si no lo obtiene responde 503 y el próximo pedido vuelve a
+  intentarlo, sin reiniciar Turnos.
 - La consulta central recorre hasta cinco páginas de 100. Si quedan páginas sin leer,
   no se afirma que la reserva no exista.
 - Si falla el guardado de un resultado, el efecto central ya enviado no se deshace: se

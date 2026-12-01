@@ -1,6 +1,7 @@
 package com.prog2.appointment.reservation.infrastructure.client.adapter;
 
 import com.prog2.appointment.infrastructure.client.HttpTransport;
+import com.prog2.appointment.integration.domain.exception.TechnicalAccessUnavailableException;
 import com.prog2.appointment.integration.domain.ports.in.TechnicalAccessUseCase;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
 import com.prog2.appointment.reservation.domain.exception.ReservationGatewayException;
@@ -8,18 +9,18 @@ import com.prog2.appointment.reservation.domain.model.HoldDetails;
 import com.prog2.appointment.reservation.domain.model.ReservationProcess;
 import com.prog2.appointment.reservation.domain.ports.out.AppointmentHoldGateway;
 import com.prog2.appointment.reservation.infrastructure.client.dto.HoldResponse;
-import java.time.Duration;
 import java.util.Map;
 import java.util.function.BiFunction;
 import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 
 /** POST de hold y de confirmación inicial. Un timeout o un 5xx no prueba que la operación haya fallado. */
+@Component
 @RequiredArgsConstructor
 public class WebClientAppointmentHoldAdapter implements AppointmentHoldGateway {
-    private final WebClient client;
+    private final WebClient centralClient;
     private final TechnicalAccessUseCase access;
-    private final Duration timeout;
 
     @Override
     public HoldDetails create(ReservationProcess process) {
@@ -53,17 +54,17 @@ public class WebClientAppointmentHoldAdapter implements AppointmentHoldGateway {
             BiFunction<Integer, String, ReservationFailure> rejection) {
         var token = token();
         try {
-            var result = client.post().uri(path).headers(headers -> headers.setBearerAuth(token))
+            var result = centralClient.post().uri(path).headers(headers -> headers.setBearerAuth(token))
                     .bodyValue(body)
                     .exchangeToMono(response -> response.statusCode().value() == accepted
                             ? response.bodyToMono(HoldResponse.class)
                             : HttpTransport.failure(response, (status, code) -> {
-                                if (status == 401) access.rejectAccess(token);
+                                if (status == 401) access.reject(token);
                                 var rejected = rejection.apply(status, code);
                                 return new ReservationGatewayException(
                                         rejected == null ? uncertain : rejected, rejected != null);
                             }))
-                    .block(timeout.multipliedBy(2));
+                    .block(HttpTransport.MAX_WAIT);
             if (result != null) return result;
         } catch (ReservationGatewayException failure) {
             throw failure;
@@ -75,8 +76,8 @@ public class WebClientAppointmentHoldAdapter implements AppointmentHoldGateway {
 
     private String token() {
         try {
-            return access.getAccess().token().value();
-        } catch (IllegalStateException _) {
+            return access.getToken();
+        } catch (TechnicalAccessUnavailableException _) {
             throw new ReservationGatewayException(ReservationFailure.TECHNICAL_INTEGRATION_UNAVAILABLE, false);
         }
     }

@@ -16,11 +16,13 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
 
 /**
  * Inicia una reserva: valida, guarda la intención, crea el hold y lo confirma. Cada paso se guarda antes
  * de seguir, y ninguna transacción queda abierta mientras se espera a cátedra.
  */
+@Component
 @RequiredArgsConstructor
 public class StartReservationUseCaseImpl implements StartReservationUseCase {
     private final ReservationPatientGateway patients;

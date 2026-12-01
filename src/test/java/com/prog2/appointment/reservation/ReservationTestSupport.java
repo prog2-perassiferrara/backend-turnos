@@ -175,26 +175,6 @@ public final class ReservationTestSupport implements AutoCloseable {
             return;
         }
         String path = exchange.getRequestURI().getPath();
-        if (path.equals("/api/student/integration")) {
-            reply(
-                    exchange,
-                    200,
-                    json.writeValueAsString(
-                            Map.of(
-                                    "groupId",
-                                    GROUP,
-                                    "provisioningStatus",
-                                    "PROVISIONED",
-                                    "kafkaBootstrapServers",
-                                    broker.get(),
-                                    "kafkaConsumerGroupId",
-                                    CONSUMER,
-                                    "kafkaAppointmentActionsTopic",
-                                    TOPIC,
-                                    "kafkaAppointmentPhoneTopic",
-                                    PHONE_TOPIC)));
-            return;
-        }
         if (appointmentOperation(exchange, path)) return;
         if (path.equals("/api/appointment-occupancies")) {
             occupancyQueries.incrementAndGet();

@@ -12,10 +12,12 @@ import java.security.KeyPairGenerator;
 import java.security.interfaces.RSAPrivateCrtKey;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
+import com.prog2.appointment.infrastructure.security.jwt.ServiceTokenIssuer;
+import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.Date;
 import java.util.Map;
@@ -33,6 +35,7 @@ import com.sun.net.httpserver.HttpServer;
 
 /** Dos proveedores HTTP ficticios aislados; claves efímeras, sin red de cátedra ni archivos privados del usuario. */
 public final class TestIntegrationSupport implements AutoCloseable {
+    public static final ZoneId ZONE = ZoneId.of("America/Argentina/Buenos_Aires");
     public static final String GROUP = "appointment-test";
     public static final KeyPair KEYS = generateKeys(2048);
 
@@ -43,7 +46,7 @@ public final class TestIntegrationSupport implements AutoCloseable {
         public TestClock(Instant initial) { now = new AtomicReference<>(initial); }
         public void advance(Duration elapsed) { now.updateAndGet(instant -> instant.plus(elapsed)); }
         @Override public Instant instant() { return now.get(); }
-        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public ZoneId getZone() { return ZONE; }
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
     }
 
@@ -51,14 +54,10 @@ public final class TestIntegrationSupport implements AutoCloseable {
     private final HttpServer central;
     private final Path privatePath;
     public final AtomicInteger catalogCalls = new AtomicInteger();
-    public final AtomicInteger centralCalls = new AtomicInteger();
     public final AtomicInteger unexpectedCalls = new AtomicInteger();
     public final AtomicInteger catalogStatus = new AtomicInteger(200);
-    public final AtomicInteger centralStatus = new AtomicInteger(200);
     public final AtomicReference<String> catalogBody = new AtomicReference<>();
-    public final AtomicReference<String> centralBody = new AtomicReference<>(configuration("PROVISIONED"));
     public final AtomicReference<String> catalogBearer = new AtomicReference<>();
-    public final AtomicReference<String> centralBearer = new AtomicReference<>();
     public final AtomicReference<String> serviceValidationFailure = new AtomicReference<>();
     public final String centralToken;
 
@@ -113,16 +112,10 @@ public final class TestIntegrationSupport implements AutoCloseable {
         respond(exchange, catalogStatus.get(), catalogBody.get());
     }
 
+    /** Turnos no consulta la integración a cátedra: la comprueba Catálogo. */
     private void serveCentral(HttpExchange exchange) throws IOException {
-        if (!"/api/student/integration".equals(exchange.getRequestURI().getPath())
-                || !"GET".equals(exchange.getRequestMethod())) {
-            unexpectedCalls.incrementAndGet();
-            respond(exchange, 404, "{}");
-            return;
-        }
-        centralCalls.incrementAndGet();
-        centralBearer.set(exchange.getRequestHeaders().getFirst("Authorization"));
-        respond(exchange, centralStatus.get(), centralBody.get());
+        unexpectedCalls.incrementAndGet();
+        respond(exchange, 404, "{}");
     }
 
     private void validateServiceBearer(String authorization) {
@@ -144,15 +137,6 @@ public final class TestIntegrationSupport implements AutoCloseable {
         }
     }
 
-    public static String configuration(String status) {
-        return """
-                {"groupId":"appointment-test","provisioningStatus":"%s",
-                 "kafkaBootstrapServers":"fictional-broker:9092","kafkaConsumerGroupId":"assigned-consumer",
-                 "kafkaAppointmentActionsTopic":"assigned-actions","kafkaAppointmentPhoneTopic":"assigned-phone",
-                 "futureField":true}
-                """.formatted(status);
-    }
-
     public static String token(Instant expiry) {
         try {
             var builder = new JWTClaimsSet.Builder().issuer("fictional-central").subject("fictional-account");
@@ -166,6 +150,13 @@ public final class TestIntegrationSupport implements AutoCloseable {
         } catch (JOSEException exception) {
             throw new IllegalStateException("Cannot sign fictional central token", exception);
         }
+    }
+
+    /** Firmante de servicio real, con la clave efímera de las pruebas. */
+    public static ServiceTokenIssuer issuer(Clock clock) {
+        return new ServiceTokenIssuer(NimbusJwtEncoder.withKeyPair(
+                (RSAPublicKey) KEYS.getPublic(), (java.security.interfaces.RSAPrivateKey) KEYS.getPrivate())
+                .algorithm(SignatureAlgorithm.RS256).build(), clock);
     }
 
     public static KeyPair generateKeys(int bits) {

@@ -167,6 +167,17 @@ class ReservationProcessTests {
     }
 
     @Test
+    void aFailureInformedByRestAfterTheDeadlineIsAnExpiration() {
+        var process = waitingForPhone();
+        var failed = evidence(process, CentralAppointmentState.FAILED);
+        assertThat(process.reconcile(failed, HOLD.expiresAt().minusNanos(1)).reasonCode())
+                .isEqualTo("CENTRAL_PROCESS_FAILED");
+        var expired = process.reconcile(failed, HOLD.expiresAt());
+        assertThat(expired.phase()).isEqualTo(EXPIRED);
+        assertThat(expired.reasonCode()).isEqualTo("HOLD_EXPIRED");
+    }
+
+    @Test
     void restEvidenceDoesNotRevertAClosedProcessOrApplyToAnotherOne() {
         var process = confirmed();
         assertThat(process.reconcile(evidence(process, CentralAppointmentState.FAILED), NOW)).isSameAs(process);

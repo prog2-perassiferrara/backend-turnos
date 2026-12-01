@@ -1,7 +1,6 @@
 package com.prog2.appointment.availability.infrastructure.client.adapter;
 
 import lombok.RequiredArgsConstructor;
-import java.time.DateTimeException;
 import java.time.DayOfWeek;
 import java.time.LocalTime;
 import java.util.Objects;
@@ -11,28 +10,37 @@ import com.prog2.appointment.availability.domain.exception.AvailabilityGatewayEx
 import com.prog2.appointment.availability.domain.model.ProfessionalAgenda;
 import com.prog2.appointment.availability.domain.model.WeeklySchedule;
 import com.prog2.appointment.availability.domain.ports.out.ProfessionalAgendaGateway;
-import com.prog2.appointment.availability.infrastructure.client.AvailabilityHttpClient;
+import com.prog2.appointment.infrastructure.client.HttpTransport;
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClient;
 import com.prog2.appointment.availability.infrastructure.client.dto.ProfessionalAgendaResponse;
 import com.prog2.appointment.infrastructure.security.jwt.ServiceTokenIssuer;
 
-/** Adapter de Catálogo: exige la lectura conjunta vigente sin reproducir su política de sincronización. */
+/** Pide a Catálogo la agenda del profesional. Solo la acepta si Catálogo informa que está vigente. */
+@Component
 @RequiredArgsConstructor
-public final class WebClientProfessionalAgendaAdapter implements ProfessionalAgendaGateway {
-    private final AvailabilityHttpClient client;
+public class WebClientProfessionalAgendaAdapter implements ProfessionalAgendaGateway {
+    private final WebClient catalogClient;
     private final ServiceTokenIssuer issuer;
 
     @Override
     public Optional<ProfessionalAgenda> find(long professionalId) {
         try {
-            var response = client.get("/api/internal/catalog/professionals/" + professionalId,
-                    issuer.issue(), ProfessionalAgendaResponse.class, WebClientProfessionalAgendaAdapter::classify);
+            var response = catalogClient.get().uri("/api/internal/catalog/professionals/{id}", professionalId)
+                    .headers(headers -> headers.setBearerAuth(issuer.issue()))
+                    .exchangeToMono(reply -> reply.statusCode().value() == 200
+                            ? reply.bodyToMono(ProfessionalAgendaResponse.class)
+                            : HttpTransport.<ProfessionalAgendaResponse>failure(reply, (status, code) ->
+                                    new AvailabilityGatewayException(classify(status, code))))
+                    .blockOptional(HttpTransport.MAX_WAIT).orElseThrow();
             return Optional.of(toDomain(response, professionalId));
         } catch (AvailabilityGatewayException failure) {
             if (failure.failure() == AvailabilityFailure.PROFESSIONAL_NOT_FOUND) {
                 return Optional.empty();
             }
             throw failure;
-        } catch (IllegalArgumentException | DateTimeException | NullPointerException _) {
+        } catch (RuntimeException _) {
+            // Sin causa encadenada: podría contener el destino o parte del cuerpo.
             throw new AvailabilityGatewayException(AvailabilityFailure.CATALOG_UNAVAILABLE);
         }
     }

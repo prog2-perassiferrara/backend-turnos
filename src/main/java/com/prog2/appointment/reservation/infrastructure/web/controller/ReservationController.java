@@ -101,7 +101,7 @@ public final class ReservationController {
         @ApiResponse(responseCode = "403", ref = FORBIDDEN_RESPONSE)
         @ApiResponse(responseCode = "400", description = "INVALID_RESERVATION_SELECTION o PROFILE_NOT_RESERVABLE", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
         @ApiResponse(responseCode = "409", description = "ACTIVE_RESERVATION_PROCESS, REQUEST_ID_CONFLICT, SLOT_NOT_AVAILABLE, HOLD_EXPIRED o CONFIRMATION_REJECTED", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
-        @ApiResponse(responseCode = "503", description = "HOLD_CREATION_UNCERTAIN, CONFIRMATION_UNCERTAIN, CATALOG_UNAVAILABLE, TECHNICAL_INTEGRATION_UNAVAILABLE o STORAGE_UNAVAILABLE", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
+        @ApiResponse(responseCode = "503", description = "HOLD_CREATION_UNCERTAIN, CONFIRMATION_UNCERTAIN, CATALOG_UNAVAILABLE, OCCUPANCIES_UNAVAILABLE, TECHNICAL_INTEGRATION_UNAVAILABLE o STORAGE_UNAVAILABLE", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
         @ApiResponse(responseCode = "500", description = "INTERNAL_ERROR", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
         @PostMapping(path = "/api/reservation-processes", produces = MediaType.APPLICATION_JSON_VALUE)
         public ResponseEntity<ReservationProcessResponse> start(
@@ -171,7 +171,7 @@ public final class ReservationController {
         @ApiResponse(responseCode = "403", ref = FORBIDDEN_RESPONSE)
         @ApiResponse(responseCode = "404", description = "RESERVATION_PROCESS_NOT_FOUND", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
         @ApiResponse(responseCode = "409", description = "CANCELLATION_NOT_ALLOWED", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
-        @ApiResponse(responseCode = "503", description = "CANCELLATION_REJECTED, CANCELLATION_UNCERTAIN o STORAGE_UNAVAILABLE", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
+        @ApiResponse(responseCode = "503", description = "CANCELLATION_REJECTED, CANCELLATION_UNCERTAIN, TECHNICAL_INTEGRATION_UNAVAILABLE o STORAGE_UNAVAILABLE", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
         @ApiResponse(responseCode = "500", description = "INTERNAL_ERROR", content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE, schema = @Schema(ref = PROBLEM_SCHEMA)))
         @PostMapping(path = "/api/reservation-processes/{processId}/cancel", produces = MediaType.APPLICATION_JSON_VALUE)
         public ResponseEntity<ReservationProcessResponse> cancel(@AuthenticationPrincipal Jwt jwt,

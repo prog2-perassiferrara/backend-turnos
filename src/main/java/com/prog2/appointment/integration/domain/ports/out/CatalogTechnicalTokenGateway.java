@@ -1,13 +1,12 @@
 package com.prog2.appointment.integration.domain.ports.out;
 
-import com.prog2.appointment.integration.domain.exception.IntegrationGatewayException;
 import com.prog2.appointment.integration.domain.model.TechnicalToken;
 
-/** Puerto de entrega protegida: el adaptador autentica al servicio Turnos, no al usuario. */
+/** Entrega protegida del JWT técnico por parte de Catálogo, que inicia la sesión ante cátedra. */
 public interface CatalogTechnicalTokenGateway {
     /**
-     * @return JWT central existente en el proveedor, sin efectuar login de cátedra
-     * @throws IntegrationGatewayException si falla el contrato o la comunicación
+     * @throws com.prog2.appointment.integration.domain.exception.TechnicalAccessUnavailableException
+     *     si Catálogo no responde o no tiene un token
      */
     TechnicalToken fetchToken();
 }

@@ -35,7 +35,7 @@ solo habilita orígenes HTTP(S) explícitos, sin cookies de autenticación.
 | `POST /api/reservation-processes` | UUID `requestId`, `professionalId`, `date`, `startTime`. | `202` nueva intención; `200` repetición equivalente propia. |
 | `GET /api/reservation-processes/{processId}` | UUID local. | `200` estado durable propio, sin consultar cátedra. |
 | `POST /api/reservation-processes/{processId}/phone` | UUID `requestId`, `phoneNumber`. | `202` tras aceptación SQL; `200` repetición equivalente. |
-| `POST /api/reservation-processes/{processId}/cancel` | Sin body. Propietario; reserva confirmada, intención iniciada o ya cancelada. | `202` cancelación pendiente; `200` cierre o retry requerido. |
+| `POST /api/reservation-processes/{processId}/cancel` | Sin body. Propietario; reserva confirmada o ya cancelada. | `200` con la reserva cancelada. Ante un resultado incierto, `503`; se puede repetir. |
 | `GET /api/reservations` | `page=0`, `size=20`; tamaño 1 a 100. | `pending` separado de `history`, con contenido y totales locales. |
 
 No hay endpoint de abandono, SSE, administración de cuentas ni `/api/account`.
@@ -111,7 +111,7 @@ El problema de inicio puede incluir el `processId` propio.
 | 403 | `ACCESS_DENIED`, identidad válida sin permisos. |
 | 404 | `PROFESSIONAL_NOT_FOUND` o `RESERVATION_PROCESS_NOT_FOUND` (también ajeno). |
 | 409 | `ACTIVE_RESERVATION_PROCESS`, `REQUEST_ID_CONFLICT`, `SLOT_NOT_AVAILABLE`, `HOLD_EXPIRED`, `CONFIRMATION_REJECTED`, `PHONE_NOT_REQUESTED`, `PHONE_SUBMISSION_ACTIVE`, `PHONE_WINDOW_CLOSED`, `CANCELLATION_NOT_ALLOWED`. |
-| 503 | `USER_REGISTRATION_UNAVAILABLE`, `AUTHENTICATION_UNAVAILABLE`, `CATALOG_NOT_CURRENT`, `CATALOG_UNAVAILABLE`, `OCCUPANCIES_UNAVAILABLE` (disponibilidad), `TECHNICAL_INTEGRATION_UNAVAILABLE`, `STORAGE_UNAVAILABLE` o resultado central incierto. No afirma rollback. |
+| 503 | `USER_REGISTRATION_UNAVAILABLE`, `AUTHENTICATION_UNAVAILABLE`, `CATALOG_NOT_CURRENT`, `CATALOG_UNAVAILABLE`, `OCCUPANCIES_UNAVAILABLE`, `TECHNICAL_INTEGRATION_UNAVAILABLE`, `STORAGE_UNAVAILABLE` o resultado central incierto. No afirma rollback. |
 | 500 | `INTERNAL_ERROR`, respuesta genérica sin secretos. |
 
 Un 401 central
@@ -131,14 +131,11 @@ No se accede a su base ni a clases internas.
 La lectura de agenda debe ser `CURRENT`, copia disponible, versiones iguales no
 negativas y marcas coherentes, todo en la misma respuesta. Los datos descriptivos
 adicionales no forman una réplica en Turnos. La credencial de servicio se firma nueva
-por consulta. El acceso técnico central se adquiere al arranque, se conserva en memoria
-y puede readquirirse bajo demanda; ver [ciclo de vida y limitaciones](ARQUITECTURA.md#recuperación-cancelación-y-límites-operativos).
+por consulta. El acceso técnico central se conserva en memoria y se pide a Catálogo cuando falta; ver [ciclo de vida y limitaciones](ARQUITECTURA.md#recuperación-cancelación-y-límites-operativos).
 
 ## REST y Kafka con cátedra
 
-REST saliente usa el JWT técnico. Turnos obtiene configuración de
-`GET /api/student/integration`; exige grupo esperado, `PROVISIONED` y parámetros
-Kafka completos. Usa ocupaciones `GET /api/appointment-occupancies` por profesional
+REST saliente usa el JWT técnico que obtiene y valida Catálogo. Usa ocupaciones `GET /api/appointment-occupancies` por profesional
 y `from=to=fecha`; crea por `POST /api/appointment-holds`; confirma por
 `POST /api/appointment-holds/{holdId}/confirm`; reconcilia por `GET /api/appointments`
 filtrado por `externalPatientId`, paginado **sin fechas**, y cancela por

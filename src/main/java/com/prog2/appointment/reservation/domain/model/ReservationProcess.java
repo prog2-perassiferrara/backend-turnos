@@ -126,8 +126,15 @@ public record ReservationProcess(
             case PHONE_PENDING -> acceptConfirmation();
             case CONFIRMED -> close(CONFIRMED, evidence.reservationId(), null, now);
             case CANCELLED -> close(CANCELLED, evidence.reservationId(), null, now);
-            case FAILED -> close(FAILED, evidence.reservationId(), "CENTRAL_PROCESS_FAILED", now);
+            case FAILED -> closeFailed(evidence.reservationId(), now);
         };
+    }
+
+    /** REST informa FAILED también cuando venció el hold: el plazo distingue un caso del otro. */
+    private ReservationProcess closeFailed(long reservation, Instant now) {
+        return now.isBefore(hold.expiresAt())
+                ? close(FAILED, reservation, "CENTRAL_PROCESS_FAILED", now)
+                : close(EXPIRED, reservation, "HOLD_EXPIRED", now);
     }
 
     /** Vence un hold que no tuvo otro resultado dentro del plazo. */

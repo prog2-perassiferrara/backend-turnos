@@ -13,6 +13,9 @@ import reactor.netty.http.client.HttpClient;
 
 /** Configuración HTTP compartida y lectura del código de error sin conservar el cuerpo. */
 public final class HttpTransport {
+    /** Límite de un pedido completo, incluida la lectura del cuerpo. */
+    public static final Duration MAX_WAIT = Duration.ofSeconds(10);
+
     private HttpTransport() {}
 
     public static WebClient client(URI baseUrl, Duration timeout) {
@@ -20,6 +23,8 @@ public final class HttpTransport {
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, Math.toIntExact(timeout.toMillis()))
                 .responseTimeout(timeout);
         return WebClient.builder().baseUrl(baseUrl.toString())
+                // Los redirects no se siguen: solo un 2xx es una respuesta válida.
+                .defaultStatusHandler(status -> !status.is2xxSuccessful(), ClientResponse::createException)
                 .clientConnector(new ReactorClientHttpConnector(transport)).build();
     }
 

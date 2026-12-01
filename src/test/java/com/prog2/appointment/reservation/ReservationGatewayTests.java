@@ -6,10 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.*;
 
 import com.prog2.appointment.infrastructure.client.HttpTransport;
+import com.prog2.appointment.integration.domain.exception.TechnicalAccessUnavailableException;
 import com.prog2.appointment.integration.TestIntegrationSupport;
-import com.prog2.appointment.integration.domain.model.IntegrationConfiguration;
-import com.prog2.appointment.integration.domain.model.TechnicalAccess;
-import com.prog2.appointment.integration.domain.model.TechnicalToken;
 import com.prog2.appointment.integration.domain.ports.in.TechnicalAccessUseCase;
 import com.prog2.appointment.reservation.domain.enums.CentralAppointmentState;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
@@ -39,13 +37,11 @@ class ReservationGatewayTests {
 
     @BeforeEach
     void setup() {
-        when(access.getAccess()).thenReturn(new TechnicalAccess(new TechnicalToken(providers.token, null),
-                new IntegrationConfiguration(ReservationTestSupport.GROUP, "fictional:9092", "consumer",
-                        "actions", "phone")));
+        when(access.getToken()).thenReturn(providers.token);
         var timeout = Duration.ofMillis(500);
         var client = HttpTransport.client(URI.create(providers.settings().get("CATEDRA_BASE_URL")), timeout);
-        holds = new WebClientAppointmentHoldAdapter(client, access, timeout);
-        central = new WebClientCentralAppointmentAdapter(client, access, timeout);
+        holds = new WebClientAppointmentHoldAdapter(client, access);
+        central = new WebClientCentralAppointmentAdapter(client, access);
     }
 
     @AfterEach
@@ -132,12 +128,12 @@ class ReservationGatewayTests {
     void a401DiscardsOnlyTheTokenThatFailed() {
         createReplies(401, "{}");
         fails(ReservationFailure.TECHNICAL_INTEGRATION_UNAVAILABLE, true, () -> holds.create(creating()));
-        verify(access).rejectAccess(providers.token);
+        verify(access).reject(providers.token);
     }
 
     @Test
     void withoutTechnicalAccessNothingIsSent() {
-        doThrow(new IllegalStateException()).when(access).getAccess();
+        doThrow(new TechnicalAccessUnavailableException("FICTIONAL")).when(access).getToken();
         fails(ReservationFailure.TECHNICAL_INTEGRATION_UNAVAILABLE, false, () -> holds.create(creating()));
         assertThat(providers.creates).hasValue(0);
     }
@@ -185,6 +181,7 @@ class ReservationGatewayTests {
     @CsvSource({
         "409,{},CANCELLATION_REJECTED,true",
         "404,{},CANCELLATION_REJECTED,true",
+        "401,{},TECHNICAL_INTEGRATION_UNAVAILABLE,false",
         "503,{},CANCELLATION_UNCERTAIN,false",
         "200,{},CANCELLATION_UNCERTAIN,false",
         "200,not-json,CANCELLATION_UNCERTAIN,false"

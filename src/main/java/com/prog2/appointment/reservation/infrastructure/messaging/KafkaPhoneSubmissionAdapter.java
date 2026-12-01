@@ -9,24 +9,34 @@ import java.time.Duration;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import lombok.RequiredArgsConstructor;
+import com.prog2.appointment.infrastructure.config.TechnicalAccessProperties;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
 import org.springframework.kafka.core.KafkaTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Publica el teléfono con el proceso central como message key y espera el ACK del broker. */
-@RequiredArgsConstructor
+@Component
 public class KafkaPhoneSubmissionAdapter implements PhonePublicationGateway {
+    private static final Duration ACK_TIMEOUT = Duration.ofSeconds(5);
     private final KafkaTemplate<Object, Object> template;
     private final JsonMapper json;
-    private final String topic;
     private final String groupId;
-    private final Duration timeout;
+    private final String topic;
+
+    public KafkaPhoneSubmissionAdapter(KafkaTemplate<Object, Object> template, JsonMapper json,
+            TechnicalAccessProperties properties, @Value("${RESERVATION_KAFKA_PHONE_TOPIC}") String topic) {
+        this.template = template;
+        this.json = json;
+        this.groupId = properties.expectedGroup();
+        this.topic = topic;
+    }
 
     @Override
     public void publish(PhoneSubmission phone) {
         try {
             var event = json.writeValueAsString(PhoneSubmissionEvent.from(phone, groupId));
-            template.send(topic, phone.centralProcessId(), event).get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            template.send(topic, phone.centralProcessId(), event).get(ACK_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             throw unpublished();

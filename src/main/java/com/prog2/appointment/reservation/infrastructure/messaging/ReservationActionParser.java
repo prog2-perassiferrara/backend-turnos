@@ -1,6 +1,7 @@
 package com.prog2.appointment.reservation.infrastructure.messaging;
 
-import lombok.RequiredArgsConstructor;
+import com.prog2.appointment.infrastructure.config.TechnicalAccessProperties;
+import org.springframework.stereotype.Component;
 import java.time.Instant;
 import java.util.Optional;
 import java.time.LocalDate;
@@ -13,10 +14,15 @@ import com.prog2.appointment.reservation.domain.model.ReservationSelection;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Frontera v1: convierte datos externos sin cargar clases indicadas por el mensaje. */
-@RequiredArgsConstructor
-public final class ReservationActionParser {
+@Component
+public class ReservationActionParser {
     private final JsonMapper json;
     private final String group;
+
+    public ReservationActionParser(JsonMapper json, TechnicalAccessProperties properties) {
+        this.json = json;
+        this.group = properties.expectedGroup();
+    }
 
     /**
      * @return hecho validado o vacío para mensajes inválidos; no conserva ni expone el payload

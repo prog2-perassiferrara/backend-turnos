@@ -4,7 +4,7 @@ Turnos administra usuarios, disponibilidad y procesos de reserva propios. Catál
 es dueño de la única copia local vigente de profesionales y agendas. Cátedra es
 la autoridad de holds y reservas centrales. No se comparten tablas ni credenciales
 de bases entre servicios. Android se representa como consumidor externo; este
-repositorio no lo despliega y no forma parte de la entrega intermedia de backends.
+repositorio no lo despliega.
 
 ## Contexto y límites de datos
 
@@ -43,7 +43,7 @@ flowchart TD
 | Paquete bajo `com.prog2.appointment` | Responsabilidad |
 | --- | --- |
 | `user` | Registro, contraseña, emisión de JWT y perfil mínimo para reservas. |
-| `integration` | Adquisición inicial y readquisición bajo demanda del acceso técnico mediante Catálogo y cátedra. |
+| `integration` | Obtención y conservación en memoria del JWT técnico que entrega Catálogo. |
 | `availability` | Combinar agenda vigente con ocupaciones centrales y reloj de atención. |
 | `reservation` | Inicio, teléfono, lectura propia, cancelación y recuperación. |
 | `infrastructure/config` y `infrastructure/security` raíz | Configuración compartida, claves, filtros y credencial de servicio. |
@@ -170,6 +170,7 @@ en cualquier fase pendiente con hold. Un estado final no se reabre. Solo una res
 | Turnos cae después de guardar el hold | La recuperación consulta cátedra. Si no hubo confirmación, vence. |
 | Se pierde un evento de resultado | La recuperación consulta `GET /api/appointments`. |
 | Pasa `expiresAt` sin resultado | Un minuto después, si cátedra responde y no informa un cierre, queda `EXPIRED`. |
+| REST informa `FAILED` | Pasado `expiresAt` queda `EXPIRED`, porque cátedra usa ese estado también para los vencimientos. Antes, `FAILED`. |
 | Cátedra no responde | El proceso no cambia y se revisa en la próxima vuelta. |
 | Se pierde la respuesta de la cancelación | Sigue `CONFIRMED`. Puede repetirse, o llegar `AppointmentCancelled`. |
 
@@ -185,19 +186,17 @@ Registro/login y GET/List propios funcionan sin proveedores remotos, con MySQL y
 configuración local válidos. Nuevas reservas exigen Catálogo vigente. Kafka puede estar
 caído al iniciar: el pedido de teléfono queda en el topic hasta que Turnos lo lea.
 Un acceso técnico ya adquirido puede usarse durante una caída de Catálogo.
-Health `UP` indica salud técnica. La adquisición inicial obtiene el JWT desde Catálogo
-y valida la configuración de cátedra, con hasta tres intentos ante fallos recuperables.
-Cada GET conserva sus límites de conexión, lectura y duración total (5 s, 5 s y 10 s por defecto).
+Health `UP` indica salud técnica. Al arrancar se pide el JWT técnico a Catálogo; si falla,
+el servicio inicia igual. Cada pedido HTTP limita conexión, lectura y duración total
+(5 s, 5 s y 10 s por defecto).
 
 Spring Boot toma brokers, grupo y topics asignados del entorno. Turnos activa el
 `@KafkaListener` al arrancar y lo reinicia desde la tarea de recuperación si se detuvo. `KafkaTemplate` publica los teléfonos del outbox.
 
-Si falta acceso por un fallo transitorio, vencimiento o 401 central, `getAccess` puede
-disparar un único intento en segundo plano, con al menos 5 s entre ciclos. El solicitante recibe
-indisponibilidad mientras se adquiere el acceso, sin repetir su operación. Un 401 central
-invalida solo el JWT usado y se descarta ese mismo token si Catálogo vuelve a ofrecerlo.
-Los fallos permanentes de identidad, permisos o configuración detienen los intentos hasta
-reiniciar Turnos. Catálogo conserva su propia política de adquisición.
+El JWT técnico se conserva en memoria. Si falta, venció o cátedra respondió 401, la siguiente
+operación lo pide a Catálogo antes de seguir. Los pedidos simultáneos esperan esa única
+obtención. Un 401 descarta solo el JWT usado y no repite la operación. Catálogo comprueba
+grupo, aprovisionamiento y credenciales con cátedra; Turnos no repite esa consulta.
 
 Los [contratos](CONTRATOS.md) detallan credenciales y mensajes. Las pruebas con
 proveedores ficticios verifican comportamiento controlado; no sustituyen un ensayo

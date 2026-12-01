@@ -2,6 +2,7 @@ package com.prog2.appointment.reservation.infrastructure.availability.adapter;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import com.prog2.appointment.availability.domain.enums.AvailabilityFailure;
 import com.prog2.appointment.availability.domain.exception.AvailabilityGatewayException;
 import com.prog2.appointment.availability.domain.ports.in.GetAvailabilityUseCase;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
@@ -27,12 +28,20 @@ public final class AvailabilityReservationSlotAdapter implements ReservableSlotG
                         ReservationFailure.SLOT_NOT_AVAILABLE, true);
             }
             return ProfessionalName.from(result.firstName(), result.lastName());
-        } catch (AvailabilityGatewayException _) {
-            throw new ReservationGatewayException(
-                    ReservationFailure.CATALOG_UNAVAILABLE, false);
+        } catch (AvailabilityGatewayException unavailable) {
+            throw new ReservationGatewayException(reason(unavailable.failure()), false);
         } catch (IllegalArgumentException _) {
             throw new ReservationGatewayException(
                     ReservationFailure.INVALID_RESERVATION_SELECTION, true);
         }
+    }
+
+    /** Distingue qué dependencia falló: Catálogo, las ocupaciones o el acceso técnico. */
+    private static ReservationFailure reason(AvailabilityFailure failure) {
+        return switch (failure) {
+            case OCCUPANCIES_UNAVAILABLE -> ReservationFailure.OCCUPANCIES_UNAVAILABLE;
+            case TECHNICAL_INTEGRATION_UNAVAILABLE -> ReservationFailure.TECHNICAL_INTEGRATION_UNAVAILABLE;
+            default -> ReservationFailure.CATALOG_UNAVAILABLE;
+        };
     }
 }
