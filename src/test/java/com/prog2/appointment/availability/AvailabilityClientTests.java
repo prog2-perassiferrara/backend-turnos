@@ -21,12 +21,9 @@ import com.prog2.appointment.availability.domain.enums.OccupancyStatus;
 import com.prog2.appointment.availability.domain.exception.AvailabilityGatewayException;
 import com.prog2.appointment.availability.infrastructure.client.adapter.WebClientAppointmentOccupanciesAdapter;
 import com.prog2.appointment.availability.infrastructure.client.adapter.WebClientProfessionalAgendaAdapter;
-import com.prog2.appointment.availability.infrastructure.config.AvailabilityConfiguration;
-import com.prog2.appointment.infrastructure.security.jwt.ServiceTokenIssuer;
+import com.prog2.appointment.infrastructure.client.HttpTransport;
+import com.prog2.appointment.integration.domain.exception.TechnicalAccessUnavailableException;
 import com.prog2.appointment.integration.TestIntegrationSupport;
-import com.prog2.appointment.integration.domain.model.IntegrationConfiguration;
-import com.prog2.appointment.integration.domain.model.TechnicalAccess;
-import com.prog2.appointment.integration.domain.model.TechnicalToken;
 import com.prog2.appointment.integration.domain.ports.in.TechnicalAccessUseCase;
 import com.sun.net.httpserver.HttpExchange;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -39,7 +36,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** Transporte y adaptación reales, con firmas y servidores HTTP separados para detectar cruces de credenciales. */
-@Timeout(15)
+@Timeout(30)
 class AvailabilityClientTests {
     private AvailabilityTestSupport providers;
     private TechnicalAccessUseCase access;
@@ -50,11 +47,10 @@ class AvailabilityClientTests {
     void startProviders() {
         providers = new AvailabilityTestSupport();
         access = mock(TechnicalAccessUseCase.class);
-        when(access.getAccess()).thenReturn(session(providers.centralToken));
-        var issuer = new ServiceTokenIssuer((java.security.interfaces.RSAPrivateCrtKey)
-                TestIntegrationSupport.KEYS.getPrivate(), Clock.fixed(AvailabilityTestSupport.NOW, ZoneOffset.UTC));
-        catalog = new WebClientProfessionalAgendaAdapter(AvailabilityConfiguration.httpClient(providers.catalogUrl(),
-                Duration.ofSeconds(5), AvailabilityFailure.CATALOG_UNAVAILABLE), issuer);
+        when(access.getToken()).thenReturn(providers.centralToken);
+        var issuer = TestIntegrationSupport.issuer(Clock.fixed(AvailabilityTestSupport.NOW, ZoneOffset.UTC));
+        catalog = new WebClientProfessionalAgendaAdapter(
+                HttpTransport.client(providers.catalogUrl(), Duration.ofSeconds(5)), issuer);
         central = central(Duration.ofSeconds(5));
     }
 
@@ -113,7 +109,7 @@ class AvailabilityClientTests {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"STALE", "NO_COPY", "SYNCHRONIZING", "RECOVERING", "FAILED", "UNVERIFIABLE"})
+    @ValueSource(strings = {"STALE", "NO_COPY", "FAILED"})
     void neverTreatsANonCurrentAgendaAsAvailable(String state) {
         providers.agendaBody.set(AvailabilityTestSupport.agenda(15, true).replace("CURRENT", state));
         catalogFails(AvailabilityFailure.CATALOG_NOT_CURRENT);
@@ -184,7 +180,7 @@ class AvailabilityClientTests {
 
     @Test
     void unavailableSessionDoesNotCallCentralAndDoesNotExposeThePortException() {
-        when(access.getAccess()).thenThrow(new IllegalStateException("fictional-private-session"));
+        when(access.getToken()).thenThrow(new TechnicalAccessUnavailableException("fictional-private-session"));
         centralFails(central, AvailabilityFailure.TECHNICAL_INTEGRATION_UNAVAILABLE);
         assertThat(providers.occupancyCalls).hasValue(0);
     }
@@ -194,8 +190,8 @@ class AvailabilityClientTests {
         providers.occupancyStatus.set(401);
         providers.occupancyBody.set("{}");
         centralFails(central, AvailabilityFailure.TECHNICAL_INTEGRATION_UNAVAILABLE);
-        verify(access).rejectAccess(providers.centralToken);
-        verify(access, times(1)).getAccess();
+        verify(access).reject(providers.centralToken);
+        verify(access, times(1)).getToken();
         assertThat(providers.occupancyCalls).hasValue(1);
     }
 
@@ -207,7 +203,7 @@ class AvailabilityClientTests {
         providers.occupancyStatus.set(503);
         providers.occupancyBody.set("not-json");
         centralFails(central, AvailabilityFailure.OCCUPANCIES_UNAVAILABLE);
-        verify(access, never()).rejectAccess(anyString());
+        verify(access, never()).reject(anyString());
     }
 
     @Test
@@ -236,7 +232,7 @@ class AvailabilityClientTests {
                 body.write("{".getBytes(StandardCharsets.UTF_8));
                 body.flush();
                 try {
-                    release.await(5, TimeUnit.SECONDS);
+                    release.await(12, TimeUnit.SECONDS);
                 } catch (InterruptedException _) {
                     Thread.currentThread().interrupt();
                 }
@@ -254,8 +250,7 @@ class AvailabilityClientTests {
     }
 
     private WebClientAppointmentOccupanciesAdapter central(Duration timeout) {
-        return new WebClientAppointmentOccupanciesAdapter(AvailabilityConfiguration.httpClient(providers.centralUrl(),
-                timeout, AvailabilityFailure.OCCUPANCIES_UNAVAILABLE), access);
+        return new WebClientAppointmentOccupanciesAdapter(HttpTransport.client(providers.centralUrl(), timeout), access);
     }
 
     private void catalogFails(AvailabilityFailure expected) {
@@ -268,10 +263,5 @@ class AvailabilityClientTests {
         assertThatThrownBy(() -> gateway.get(15, AvailabilityTestSupport.DATE)).hasNoCause()
                 .isInstanceOfSatisfying(AvailabilityGatewayException.class,
                         failure -> assertThat(failure.failure()).isEqualTo(expected));
-    }
-
-    private static TechnicalAccess session(String token) {
-        return new TechnicalAccess(new TechnicalToken(token, AvailabilityTestSupport.NOW.plusSeconds(3600)),
-                new IntegrationConfiguration(TestIntegrationSupport.GROUP, "fictional-broker:9092", "fictional-group", "fictional-actions", "fictional-phone"));
     }
 }

@@ -50,7 +50,6 @@ import com.prog2.appointment.user.domain.ports.in.AuthenticateUserUseCase;
 import com.prog2.appointment.user.domain.ports.out.UserAccountRepository;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.awaitility.Awaitility.await;
 
 /**
  * HTTP, SQL, concurrencia y fallos de commit reales, sin .env, base de desarrollo ni servicios de
@@ -590,11 +589,9 @@ class UserHttpTests {
 
     @Test
     void remoteOutageDoesNotCreateRemoteCallsDuringUserFlow() throws IOException, InterruptedException {
-        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(technicalAccess.getAccess()).isNotNull());
+        assertThat(technicalAccess.getToken()).isNotNull();
         int catalogCalls = INTEGRATION.catalogCalls.get();
-        int centralCalls = INTEGRATION.centralCalls.get();
         INTEGRATION.catalogStatus.set(503);
-        INTEGRATION.centralStatus.set(503);
         try {
             assertThat(register(profile("patient", "patient@example.test")).statusCode())
                     .isEqualTo(201);
@@ -605,10 +602,9 @@ class UserHttpTests {
             assertProblem(
                     get("/api/account", "fictional-invalid-token"), 401, "AUTHENTICATION_REQUIRED");
             assertThat(INTEGRATION.catalogCalls.get()).isEqualTo(catalogCalls);
-            assertThat(INTEGRATION.centralCalls.get()).isEqualTo(centralCalls);
+            assertThat(INTEGRATION.unexpectedCalls).hasValue(0);
         } finally {
             INTEGRATION.catalogStatus.set(200);
-            INTEGRATION.centralStatus.set(200);
         }
     }
 
@@ -638,9 +634,9 @@ class UserHttpTests {
         INTEGRATION.catalogStatus.set(technicalStatus);
         try (var restarted = application.run(arguments)) {
             var access = restarted.getBean(TechnicalAccessUseCase.class);
-            if (technicalStatus == 200) assertThat(access.getAccess()).isNotNull();
-            else assertThatThrownBy(access::getAccess).isInstanceOf(
-                    com.prog2.appointment.integration.application.exception.TechnicalAccessUnavailableException.class);
+            if (technicalStatus == 200) assertThat(access.getToken()).isNotNull();
+            else assertThatThrownBy(access::getToken).isInstanceOf(
+                    com.prog2.appointment.integration.domain.exception.TechnicalAccessUnavailableException.class);
             var token =
                     restarted
                             .getBean(AuthenticateUserUseCase.class)

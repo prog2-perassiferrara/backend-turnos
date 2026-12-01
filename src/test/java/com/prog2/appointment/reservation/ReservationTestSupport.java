@@ -19,7 +19,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import com.nimbusds.jose.crypto.RSASSAVerifier;
 import com.nimbusds.jwt.SignedJWT;
 import com.prog2.appointment.integration.TestIntegrationSupport;
@@ -47,7 +46,6 @@ public final class ReservationTestSupport implements AutoCloseable {
                         return thread;
                     });
     private final Path key;
-    private final Supplier<String> broker;
     public final AtomicInteger appointmentQueries = new AtomicInteger();
     public final AtomicReference<HttpHandler> appointmentsOverride = new AtomicReference<>();
     public final AtomicReference<Map<String, String>> appointmentFilters = new AtomicReference<>();
@@ -74,8 +72,7 @@ public final class ReservationTestSupport implements AutoCloseable {
     public final AtomicReference<CountDownLatch> createBarrier = new AtomicReference<>();
     private final Map<String, Hold> holds = new ConcurrentHashMap<>();
 
-    public ReservationTestSupport(Supplier<String> broker) {
-        this.broker = broker;
+    public ReservationTestSupport() {
         try {
             key = TestIntegrationSupport.writePrivateKey(TestIntegrationSupport.KEYS);
             catalog = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -175,26 +172,6 @@ public final class ReservationTestSupport implements AutoCloseable {
             return;
         }
         String path = exchange.getRequestURI().getPath();
-        if (path.equals("/api/student/integration")) {
-            reply(
-                    exchange,
-                    200,
-                    json.writeValueAsString(
-                            Map.of(
-                                    "groupId",
-                                    GROUP,
-                                    "provisioningStatus",
-                                    "PROVISIONED",
-                                    "kafkaBootstrapServers",
-                                    broker.get(),
-                                    "kafkaConsumerGroupId",
-                                    CONSUMER,
-                                    "kafkaAppointmentActionsTopic",
-                                    TOPIC,
-                                    "kafkaAppointmentPhoneTopic",
-                                    PHONE_TOPIC)));
-            return;
-        }
         if (appointmentOperation(exchange, path)) return;
         if (path.equals("/api/appointment-occupancies")) {
             occupancyQueries.incrementAndGet();

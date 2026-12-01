@@ -45,9 +45,7 @@ public final class AvailabilityProblemHandler {
             case PROFESSIONAL_NOT_FOUND -> HttpStatus.NOT_FOUND;
             default -> HttpStatus.SERVICE_UNAVAILABLE;
         };
-        String code = failure == AvailabilityFailure.CENTRAL_TOKEN_REJECTED
-                ? AvailabilityFailure.TECHNICAL_INTEGRATION_UNAVAILABLE.name() : failure.name();
-        return response(status, code, request);
+        return response(status, failure.name(), request);
     }
 
     private static ResponseEntity<ProblemDetail> response(HttpStatus status, String code, HttpServletRequest request) {

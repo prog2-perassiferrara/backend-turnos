@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import com.prog2.appointment.infrastructure.config.TechnicalAccessProperties;
 import com.prog2.appointment.reservation.domain.enums.ReservationActionType;
 import com.prog2.appointment.reservation.domain.model.ReservationAction;
 import java.util.Optional;
@@ -15,7 +16,7 @@ import tools.jackson.databind.node.ObjectNode;
 class ReservationActionParserTests {
     private final JsonMapper json = JsonMapper.builder().findAndAddModules().build();
     private final ReservationActionParser parser =
-            new ReservationActionParser(json, ReservationTestSupport.GROUP);
+            new ReservationActionParser(json, new TechnicalAccessProperties(null, null, ReservationTestSupport.GROUP, null));
 
     private ObjectNode event() {
         return (ObjectNode)

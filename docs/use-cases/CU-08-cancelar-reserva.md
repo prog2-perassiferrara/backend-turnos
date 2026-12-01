@@ -49,4 +49,4 @@
 
 **Fuentes:** [anexo, secciones 12, 13.1 y 15.10](../../../INTEGRATION_REFERENCE-v2.md); [decisiones registradas](README.md).
 
-**Contrato vigente:** sin motivo, intención `PENDING` o `RETRY_REQUIRED`, hasta tres POST por ejecución con consulta previa y retry explícito por el mismo endpoint. No hay presupuesto exacto entre reinicios. Ver [cancelación y recovery](../ARQUITECTURA.md#recovery-cancelación-y-límites-operativos).
+**Contrato vigente:** sin motivo. Se cancela en cátedra y después localmente. Ante un resultado incierto puede repetirse el mismo POST. Ver [cancelación y recovery](../ARQUITECTURA.md#recuperación-cancelación-y-límites-operativos).

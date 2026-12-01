@@ -1,26 +1,29 @@
 package com.prog2.appointment.reservation;
 
+import static com.prog2.appointment.reservation.domain.enums.ReservationPhase.*;
 import static org.assertj.core.api.Assertions.assertThat;
-import java.time.Instant;
-import java.time.LocalDate;
-import java.time.LocalTime;
-import java.util.UUID;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
-import org.junit.jupiter.params.provider.ValueSource;
+
+import com.prog2.appointment.reservation.domain.enums.CentralAppointmentState;
 import com.prog2.appointment.reservation.domain.enums.ReservationActionType;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
 import com.prog2.appointment.reservation.domain.enums.ReservationPhase;
-import com.prog2.appointment.reservation.domain.exception.ReservationGatewayException;
+import com.prog2.appointment.reservation.domain.model.CentralAppointment;
 import com.prog2.appointment.reservation.domain.model.HoldDetails;
 import com.prog2.appointment.reservation.domain.model.ReservationAction;
 import com.prog2.appointment.reservation.domain.model.ReservationPatient;
 import com.prog2.appointment.reservation.domain.model.ReservationProcess;
 import com.prog2.appointment.reservation.domain.model.ReservationSelection;
 import com.prog2.appointment.reservation.domain.model.StartReservationRequest;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 
-/** Reglas observables con evidencia conocida, sin transporte ni persistencia sustituidos. */
+/** Transiciones del proceso, sin base ni transporte. */
 class ReservationProcessTests {
     static final Instant NOW = Instant.parse("2026-11-02T11:00:00Z");
     static final HoldDetails HOLD =
@@ -29,268 +32,166 @@ class ReservationProcessTests {
             new ReservationSelection(15, LocalDate.of(2026, 11, 2), LocalTime.of(9, 0));
 
     static ReservationProcess creating() {
-        return ReservationProcess.begin(
-                new StartReservationRequest(UUID.randomUUID(), SLOT),
+        return ReservationProcess.begin(new StartReservationRequest(UUID.randomUUID(), SLOT),
                 new ReservationPatient(42, "Paciente", "Ficticio"), null);
     }
 
-    static ReservationProcess confirming() {
-        return creating().acceptHold(HOLD).beginConfirmation();
+    static ReservationProcess held() {
+        return creating().acceptHold(HOLD);
     }
 
-    static ReservationAction action(ReservationActionType type, String eventId) {
-        return new ReservationAction(
-                type,
-                new ReservationAction.Correlation(
-                        eventId, HOLD.centralProcessId(), HOLD.holdId(), "request-1"),
-                type == ReservationActionType.PHONE_REQUESTED ? HOLD.expiresAt() : null,
-                type == ReservationActionType.CONFIRMED || type == ReservationActionType.CANCELLED
-                        ? 8251L
-                        : null,
-                type == ReservationActionType.CONFIRMED || type == ReservationActionType.CANCELLED
-                        ? SLOT
-                        : null);
+    static ReservationProcess waitingForPhone() {
+        return held().acceptConfirmation().apply(action(ReservationActionType.PHONE_REQUESTED), NOW);
     }
 
-    @Test
-    void laterReconciliationDoesNotReplaceTheInitialHistoricalName() {
-        var name = new com.prog2.appointment.reservation.domain.model.ProfessionalName("Ana", "Torres");
-        var process = ReservationProcess.begin(new StartReservationRequest(UUID.randomUUID(), SLOT),
-                new ReservationPatient(42, "Paciente", "Ficticio"), name).acceptHold(HOLD).beginConfirmation();
-        var evidence = ListOwnReservationsTests.evidence(process,
-                com.prog2.appointment.reservation.domain.enums.CentralAppointmentState.CONFIRMED,
-                new com.prog2.appointment.reservation.domain.model.ProfessionalName("Otra", "Persona"));
-        assertThat(process.reconcile(evidence, NOW).professionalName()).isEqualTo(name);
+    static ReservationProcess confirmed() {
+        return waitingForPhone().queuePhone().apply(action(ReservationActionType.CONFIRMED), NOW);
+    }
+
+    static ReservationAction action(ReservationActionType type) {
+        boolean result = type == ReservationActionType.CONFIRMED || type == ReservationActionType.CANCELLED;
+        var eventId = type == ReservationActionType.PHONE_REQUESTED ? "request-1" : "event-" + type;
+        return new ReservationAction(type, new ReservationAction.Correlation(
+                eventId, HOLD.centralProcessId(), HOLD.holdId(), "request-1"),
+                HOLD.expiresAt(), result ? 8251L : null, result ? SLOT : null);
+    }
+
+    static CentralAppointment evidence(ReservationProcess process, CentralAppointmentState state) {
+        return new CentralAppointment(HOLD.centralProcessId(), process.patient().externalPatientId(),
+                process.selection(), 8251, state);
     }
 
     @Test
-    void createsAnOwnedPendingIntentWithAStablePatientIdentifier() {
+    void theNormalPathEndsConfirmed() {
         var process = creating();
-        assertThat(process.ownerId()).isEqualTo(42);
-        assertThat(process.patient().externalPatientId()).isEqualTo("user-42");
-        assertThat(process.phase()).isEqualTo(ReservationPhase.HOLD_PENDING);
-        assertThat(process.isPending()).isTrue();
-        assertThat(process.hold()).isNull();
-        assertThat(process.toString()).doesNotContain("Paciente", "Ficticio");
+        assertThat(process.phase()).isEqualTo(HOLD_PENDING);
+        process = process.acceptHold(HOLD);
+        assertThat(process.phase()).isEqualTo(HELD);
+        process = process.acceptConfirmation();
+        assertThat(process.phase()).isEqualTo(WAITING_FOR_REQUEST);
+        process = process.apply(action(ReservationActionType.PHONE_REQUESTED), NOW);
+        assertThat(process.canSubmitPhone(NOW)).isTrue();
+        assertThat(process.requestEventId()).isEqualTo("request-1");
+        process = process.queuePhone().phonePublished();
+        assertThat(process.phase()).isEqualTo(WAITING_FOR_RESULT);
+        process = process.apply(action(ReservationActionType.CONFIRMED), NOW);
+        assertThat(process.phase()).isEqualTo(CONFIRMED);
+        assertThat(process.reservationId()).isEqualTo(8251);
+        assertThat(process.closedAt()).isEqualTo(NOW);
+        assertThat(process.toString()).doesNotContain("Paciente");
     }
 
     @Test
-    void normalizesMinuteAndSecondRepresentationsForTheSameAction() {
+    void theSameRequestOfTheSameUserMatches() {
         var process = creating();
-        var equivalent = new ReservationSelection(15, SLOT.date(), LocalTime.parse("09:00:00"));
-        assertThat(process.matches(42, new StartReservationRequest(process.id(), equivalent)))
-                .isTrue();
-        assertThat(process.matches(43, new StartReservationRequest(process.id(), equivalent)))
-                .isFalse();
+        var same = new StartReservationRequest(process.id(),
+                new ReservationSelection(15, SLOT.date(), LocalTime.parse("09:00:00")));
+        assertThat(process.matches(42, same)).isTrue();
+        assertThat(process.matches(43, same)).isFalse();
+        assertThat(process.matches(42, new StartReservationRequest(process.id(),
+                new ReservationSelection(15, SLOT.date(), LocalTime.of(9, 30))))).isFalse();
     }
 
     @Test
-    void anInitialRestAcceptanceIsNotAFinalReservation() {
-        var process = confirming().acceptInitialConfirmation(HOLD);
-        assertThat(process.phase()).isEqualTo(ReservationPhase.WAITING_FOR_REQUEST);
-        assertThat(process.closedAt()).isNull();
-        assertThat(process.requestEventId()).isNull();
-        assertThat(process.reservationId()).isNull();
+    void aPhoneRequestThatArrivesBeforeTheRestResponseIsKept() {
+        var process = held().apply(action(ReservationActionType.PHONE_REQUESTED), NOW);
+        assertThat(process.phase()).isEqualTo(WAITING_FOR_PHONE);
+        assertThat(process.acceptConfirmation()).isSameAs(process);
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"2026-11-02T11:05:00.123456789Z", "2026-11-02T11:05:00.999999999Z"})
-    void centralExpiryIsTruncatedBeforePersistenceAndNeverExtended(String value) {
-        var original = Instant.parse(value);
-        var hold = new HoldDetails(HOLD.holdId(), HOLD.centralProcessId(), original);
-        assertThat(hold.expiresAt()).isEqualTo(original.truncatedTo(java.time.temporal.ChronoUnit.MICROS))
-                .isBefore(original);
+    @CsvSource({"SLOT_NOT_AVAILABLE,FAILED", "HOLD_CREATION_UNCERTAIN,FAILED", "HOLD_EXPIRED,EXPIRED"})
+    void aFailureClosesAProcessThatHasNotAskedForThePhone(ReservationFailure failure, ReservationPhase phase) {
+        assertThat(creating().fail(failure, NOW).phase()).isEqualTo(phase);
+        assertThat(held().fail(failure, NOW).phase()).isEqualTo(phase);
+        assertThat(waitingForPhone().fail(failure, NOW).phase()).isEqualTo(WAITING_FOR_PHONE);
     }
 
     @Test
-    void phoneRequestAndRejectionAcceptTheOriginalExpiryButRejectAnotherMicrosecond() {
-        var original = HOLD.expiresAt().plusNanos(123456789);
-        var held = new HoldDetails(HOLD.holdId(), HOLD.centralProcessId(),
-                original.truncatedTo(java.time.temporal.ChronoUnit.MICROS));
-        var process = creating().acceptHold(held).beginConfirmation();
-        var request = new ReservationAction(ReservationActionType.PHONE_REQUESTED,
-                new ReservationAction.Correlation("request-1", held.centralProcessId(), held.holdId(), null),
-                original, null, null);
-        var phone = process.apply(request, NOW);
-        assertThat(phone.phase()).isEqualTo(ReservationPhase.WAITING_FOR_PHONE);
-        assertThat(phone.hold().expiresAt()).isEqualTo(held.expiresAt());
-        var rejection = new ReservationAction(ReservationActionType.PHONE_REJECTED,
-                new ReservationAction.Correlation("rejected", held.centralProcessId(), held.holdId(), "request-1"),
-                original, null, null);
-        var rejected = phone.queuePhone().phonePublished().apply(rejection, NOW);
-        assertThat(rejected.phase()).isEqualTo(ReservationPhase.WAITING_FOR_PHONE);
+    void aRejectedPhoneCanBeCorrectedUntilTheHoldExpires() {
+        var rejected = waitingForPhone().queuePhone().phonePublished()
+                .apply(action(ReservationActionType.PHONE_REJECTED), NOW);
+        assertThat(rejected.reasonCode()).isEqualTo("PHONE_REJECTED");
         assertThat(rejected.canSubmitPhone(NOW)).isTrue();
-        var changed = new ReservationAction(ReservationActionType.PHONE_REQUESTED,
-                request.correlation(), original.plusNanos(1000), null, null);
-        assertThat(phone.apply(changed, NOW).phase()).isEqualTo(ReservationPhase.RECONCILIATION_REQUIRED);
-    }
-
-    @Test
-    void aPhoneRequestBeforeTheRestResponseNeverRegresses() {
-        var phone =
-                confirming().apply(action(ReservationActionType.PHONE_REQUESTED, "request-1"), NOW);
-        assertThat(phone.phase()).isEqualTo(ReservationPhase.WAITING_FOR_PHONE);
-        assertThat(phone.requestEventId()).isEqualTo("request-1");
-        assertThat(phone.acceptInitialConfirmation(HOLD)).isSameAs(phone);
-        assertThat(phone.apply(action(ReservationActionType.PHONE_REQUESTED, "request-1"), NOW))
-                .isSameAs(phone);
-    }
-
-    @Test
-    void aLostCreationResponseKeepsThePendingLimitWithoutInventingIds() {
-        var process =
-                creating()
-                        .recordFailure(
-                                new ReservationGatewayException(
-                                        ReservationFailure.HOLD_CREATION_UNCERTAIN, true, false),
-                                NOW);
-        assertThat(process.phase()).isEqualTo(ReservationPhase.HOLD_PENDING);
-        assertThat(process.isPending()).isTrue();
-        assertThat(process.hold()).isNull();
-    }
-
-    @Test
-    void onlyAnUnidentifiedAttemptCanBeArchivedWithoutClaimingCentralCancellation() {
-        var uncertain =
-                creating()
-                        .recordFailure(
-                                new ReservationGatewayException(
-                                        ReservationFailure.HOLD_CREATION_UNCERTAIN, true, false),
-                                NOW);
-        var abandoned = uncertain.abandonHoldAttempt("HOLD_CREATION_UNCERTAIN", NOW);
-        assertThat(abandoned.phase()).isEqualTo(ReservationPhase.FAILED);
-        assertThat(abandoned.closedAt()).isEqualTo(NOW);
-        assertThat(abandoned.hold()).isNull();
-        assertThat(abandoned.isPending()).isFalse();
-        assertThat(confirming().abandonHoldAttempt("UNKNOWN", NOW).phase())
-                .isEqualTo(ReservationPhase.CONFIRMATION_PENDING);
-        assertThat(
-                        abandoned.apply(
-                                action(ReservationActionType.PHONE_REQUESTED, "late-request"), NOW))
-                .isSameAs(abandoned);
-    }
-
-    @Test
-    void aKnownRejectionClosesButARejectedConfirmationKeepsItsHold() {
-        var rejected =
-                creating()
-                        .recordFailure(
-                                new ReservationGatewayException(
-                                        ReservationFailure.SLOT_NOT_AVAILABLE, true, true),
-                                NOW);
-        assertThat(rejected.phase()).isEqualTo(ReservationPhase.FAILED);
-        assertThat(rejected.isPending()).isFalse();
-        var held =
-                confirming()
-                        .recordFailure(
-                                new ReservationGatewayException(
-                                        ReservationFailure.CONFIRMATION_REJECTED, true, true),
-                                NOW);
-        assertThat(held.phase()).isEqualTo(ReservationPhase.RECONCILIATION_REQUIRED);
-        assertThat(held.hold()).isEqualTo(HOLD);
-        assertThat(held.isPending()).isTrue();
-    }
-
-    @Test
-    void aDefiniteExpirationWinsOverAnEarlierPhoneRequest() {
-        var phone =
-                confirming().apply(action(ReservationActionType.PHONE_REQUESTED, "request-1"), NOW);
-        var expired =
-                phone.recordFailure(
-                        new ReservationGatewayException(
-                                ReservationFailure.HOLD_EXPIRED, true, true),
-                        NOW);
-        assertThat(expired.phase()).isEqualTo(ReservationPhase.EXPIRED);
-        assertThat(expired.isPending()).isFalse();
-        assertThat(expired.apply(action(ReservationActionType.PHONE_REQUESTED, "request-1"), NOW))
-                .isSameAs(expired);
-    }
-
-    @Test
-    void anUnknownConfirmationCannotDowngradeAKnownPhoneRequest() {
-        var phone =
-                confirming().apply(action(ReservationActionType.PHONE_REQUESTED, "request-1"), NOW);
-        assertThat(
-                        phone.recordFailure(
-                                new ReservationGatewayException(
-                                        ReservationFailure.CONFIRMATION_UNCERTAIN, true, false),
-                                NOW))
-                .isSameAs(phone);
-    }
-
-    @Test
-    void foreignHoldCorrelationCannotChangeTheProcess() {
-        var process = confirming();
-        var foreign =
-                new ReservationAction(
-                        ReservationActionType.PHONE_REQUESTED,
-                        new ReservationAction.Correlation(
-                                "request-1", "another-process", "another-hold", null),
-                        HOLD.expiresAt(),
-                        null,
-                        null);
-        assertThat(process.apply(foreign, NOW)).isSameAs(process);
-    }
-
-    @Test
-    void aDifferentRequestOrExpirationDoesNotRenewTheHold() {
-        var process =
-                confirming().apply(action(ReservationActionType.PHONE_REQUESTED, "request-1"), NOW);
-        var other = action(ReservationActionType.PHONE_REQUESTED, "request-2");
-        var changed = process.apply(other, NOW);
-        assertThat(changed.phase()).isEqualTo(ReservationPhase.RECONCILIATION_REQUIRED);
-        assertThat(changed.hold().expiresAt()).isEqualTo(HOLD.expiresAt());
-    }
-
-    @Test
-    void confirmationBecomesHistoricalAndOnlyAnExplicitCancellationClosesIt() {
-        var confirmed = confirming().apply(action(ReservationActionType.CONFIRMED, "confirmed"), NOW);
-        assertThat(confirmed.phase()).isEqualTo(ReservationPhase.CONFIRMED);
-        assertThat(confirmed.isPending()).isFalse();
-        var cancelled = confirmed.apply(action(ReservationActionType.CANCELLED, "cancelled"), NOW);
-        assertThat(cancelled.phase()).isEqualTo(ReservationPhase.CANCELLED);
-        assertThat(cancelled.apply(action(ReservationActionType.CONFIRMED, "late"), NOW)).isSameAs(cancelled);
-    }
-
-    @Test
-    void cancellationForADifferentReservationIdPreservesTheConfirmedProcess() {
-        var confirmed = confirming().apply(action(ReservationActionType.CONFIRMED, "confirmed"), NOW);
-        var cancellation = new ReservationAction(
-                ReservationActionType.CANCELLED,
-                new ReservationAction.Correlation(
-                        "different-reservation", HOLD.centralProcessId(), HOLD.holdId(), "request-1"),
-                null,
-                9999L,
-                SLOT);
-
-        assertThat(confirmed.apply(cancellation, NOW)).isEqualTo(confirmed);
+        assertThat(rejected.canSubmitPhone(HOLD.expiresAt())).isFalse();
     }
 
     @ParameterizedTest
-    @EnumSource(
-            value = ReservationActionType.class,
-            names = {"PHONE_REQUESTED", "EXPIRED", "INVALID"})
-    void finalConfirmationDoesNotReopenForLateNonCancellationEvents(ReservationActionType type) {
-        var process =
-                confirming()
-                        .apply(action(ReservationActionType.PHONE_REQUESTED, "request-1"), NOW)
-                        .apply(action(ReservationActionType.CONFIRMED, "confirmed-1"), NOW);
-        assertThat(
-                        process.apply(
-                                action(
-                                        type,
-                                        type == ReservationActionType.PHONE_REQUESTED
-                                                ? "request-1"
-                                                : "late"),
-                                NOW))
-                .isSameAs(process);
-    }
-    @Test
-    void anInconsistentKafkaActionCannotBeClearedByALateInitialRestAcceptance() {
-        var pending = confirming();
-        var inconsistent = pending.apply(action(ReservationActionType.INVALID, "invalid"), NOW);
-        assertThat(inconsistent.phase()).isEqualTo(ReservationPhase.RECONCILIATION_REQUIRED);
-        assertThat(inconsistent.acceptInitialConfirmation(HOLD)).isSameAs(inconsistent);
+    @CsvSource({"EXPIRED,EXPIRED", "INVALID,FAILED", "CONFIRMED,CONFIRMED", "CANCELLED,CANCELLED"})
+    void aResultClosesThePendingProcess(ReservationActionType type, ReservationPhase phase) {
+        assertThat(waitingForPhone().queuePhone().apply(action(type), NOW).phase()).isEqualTo(phase);
     }
 
+    @ParameterizedTest
+    @EnumSource(value = ReservationActionType.class, names = "CANCELLED", mode = EnumSource.Mode.EXCLUDE)
+    void aLateEventNeverReopensAConfirmedReservation(ReservationActionType type) {
+        var process = confirmed();
+        assertThat(process.apply(action(type), NOW)).isSameAs(process);
+    }
+
+    @ParameterizedTest
+    @EnumSource(ReservationActionType.class)
+    void aLateEventNeverReopensAnExpiredProcess(ReservationActionType type) {
+        var process = waitingForPhone().apply(action(ReservationActionType.EXPIRED), NOW);
+        assertThat(process.apply(action(type), NOW)).isSameAs(process);
+    }
+
+    @Test
+    void eventsWithAnotherCorrelationAreIgnored() {
+        var process = waitingForPhone();
+        var otherHold = new ReservationAction(ReservationActionType.EXPIRED,
+                new ReservationAction.Correlation("e", HOLD.centralProcessId(), "other", "request-1"), null, null, null);
+        var otherRequest = new ReservationAction(ReservationActionType.EXPIRED,
+                new ReservationAction.Correlation("e", HOLD.centralProcessId(), HOLD.holdId(), "other"), null, null, null);
+        var otherSlot = new ReservationAction(ReservationActionType.CONFIRMED,
+                new ReservationAction.Correlation("e", HOLD.centralProcessId(), HOLD.holdId(), "request-1"), null, 8251L,
+                new ReservationSelection(99, SLOT.date(), SLOT.startTime()));
+        assertThat(process.apply(otherHold, NOW)).isSameAs(process);
+        assertThat(process.apply(otherRequest, NOW)).isSameAs(process);
+        assertThat(process.apply(otherSlot, NOW)).isSameAs(process);
+    }
+
+    @Test
+    void onlyTheCancellationOfTheSameReservationClosesAConfirmedOne() {
+        var process = confirmed();
+        assertThat(process.apply(action(ReservationActionType.CANCELLED), NOW).phase()).isEqualTo(CANCELLED);
+        var other = new ReservationAction(ReservationActionType.CANCELLED,
+                action(ReservationActionType.CANCELLED).correlation(), null, 1L, SLOT);
+        assertThat(process.apply(other, NOW)).isSameAs(process);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"PHONE_PENDING,WAITING_FOR_REQUEST", "CONFIRMED,CONFIRMED", "CANCELLED,CANCELLED", "FAILED,FAILED"})
+    void restEvidenceResolvesALostConfirmationResponse(CentralAppointmentState state, ReservationPhase phase) {
+        assertThat(held().reconcile(evidence(held(), state), NOW).phase()).isEqualTo(phase);
+    }
+
+    @Test
+    void aFailureInformedByRestAfterTheDeadlineIsAnExpiration() {
+        var process = waitingForPhone();
+        var failed = evidence(process, CentralAppointmentState.FAILED);
+        assertThat(process.reconcile(failed, HOLD.expiresAt().minusNanos(1)).reasonCode())
+                .isEqualTo("CENTRAL_PROCESS_FAILED");
+        var expired = process.reconcile(failed, HOLD.expiresAt());
+        assertThat(expired.phase()).isEqualTo(EXPIRED);
+        assertThat(expired.reasonCode()).isEqualTo("HOLD_EXPIRED");
+    }
+
+    @Test
+    void restEvidenceDoesNotRevertAClosedProcessOrApplyToAnotherOne() {
+        var process = confirmed();
+        assertThat(process.reconcile(evidence(process, CentralAppointmentState.FAILED), NOW)).isSameAs(process);
+        var foreign = new CentralAppointment(
+                HOLD.centralProcessId(), "user-99", SLOT, 8251, CentralAppointmentState.CONFIRMED);
+        var pending = held();
+        assertThat(pending.reconcile(foreign, NOW)).isSameAs(pending);
+    }
+
+    @Test
+    void aHoldExpiresOnlyAfterTheGracePeriod() {
+        var process = waitingForPhone();
+        assertThat(process.expireIfOverdue(HOLD.expiresAt().plusSeconds(60))).isSameAs(process);
+        assertThat(process.expireIfOverdue(HOLD.expiresAt().plusSeconds(61)).phase()).isEqualTo(EXPIRED);
+        assertThat(confirmed().expireIfOverdue(HOLD.expiresAt().plusSeconds(61)).phase()).isEqualTo(CONFIRMED);
+    }
 }

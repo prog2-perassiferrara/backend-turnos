@@ -2,31 +2,23 @@ package com.prog2.appointment.reservation.domain.exception;
 
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
 
-/** Fallo de un puerto; distingue rechazo documentado de efecto remoto potencial. */
+/** Fallo de una dependencia externa, sin conservar su respuesta. */
 public final class ReservationGatewayException extends RuntimeException {
     private final ReservationFailure failure;
-    private final boolean attempted;
     private final boolean definitive;
 
     /**
-     * @param failure motivo seguro
-     * @param attempted si se invocó el transporte con efectos, aunque no se conozca su resultado
-     * @param definitive si el contrato acredita rechazo sin creación o vencimiento
+     * @param failure motivo seguro para informar
+     * @param definitive si la dependencia rechazó la operación. En otro caso no se sabe si la realizó
      */
-    public ReservationGatewayException(
-            ReservationFailure failure, boolean attempted, boolean definitive) {
-        super("Reservation dependency could not complete the operation");
+    public ReservationGatewayException(ReservationFailure failure, boolean definitive) {
+        super("Reservation dependency failed: " + failure);
         this.failure = failure;
-        this.attempted = attempted;
         this.definitive = definitive;
     }
 
     public ReservationFailure failure() {
         return failure;
-    }
-
-    public boolean attempted() {
-        return attempted;
     }
 
     public boolean definitive() {

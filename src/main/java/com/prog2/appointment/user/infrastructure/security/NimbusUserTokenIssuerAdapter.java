@@ -20,7 +20,7 @@ import com.prog2.appointment.user.domain.ports.out.UserTokenIssuer;
 /** Adapter de firma RS256 de usuarios; mantiene separado el perfil técnico existente. */
 @Component("userTokenIssuer")
 @RequiredArgsConstructor
-public final class NimbusUserTokenIssuerAdapter implements UserTokenIssuer {
+public class NimbusUserTokenIssuerAdapter implements UserTokenIssuer {
     private final JwtEncoder encoder;
     private final Clock clock;
 

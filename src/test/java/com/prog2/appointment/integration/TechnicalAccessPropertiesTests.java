@@ -11,7 +11,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.mock.env.MockEnvironment;
 import com.prog2.appointment.infrastructure.config.TechnicalAccessProperties;
-import com.prog2.appointment.infrastructure.config.TechnicalAccessSettingsConfiguration;
+import com.prog2.appointment.infrastructure.config.AppointmentConfiguration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -32,7 +32,10 @@ class TechnicalAccessPropertiesTests {
 
     @Test
     void startsWithExternalPrivateKeyAndRedactsItsRepresentation() {
-        new ApplicationContextRunner().withUserConfiguration(TechnicalAccessSettingsConfiguration.class)
+        new ApplicationContextRunner().withUserConfiguration(AppointmentConfiguration.class)
+                .withInitializer(context -> org.springframework.boot.test.util.TestPropertyValues.of(
+                        "app.http-timeout=5s", "app.time-zone=America/Argentina/Buenos_Aires").applyTo(context))
+                .withBean(org.springframework.core.convert.ConversionService.class, org.springframework.boot.convert.ApplicationConversionService::getSharedInstance)
                 .withPropertyValues(PROVIDERS.settings().entrySet().stream()
                         .map(entry -> entry.getKey() + "=" + entry.getValue()).toArray(String[]::new))
                 .run(context -> {
@@ -99,7 +102,10 @@ class TechnicalAccessPropertiesTests {
 
     @Test
     void invalidPrivateKeyPreventsSpringContextStartup() {
-        new ApplicationContextRunner().withUserConfiguration(TechnicalAccessSettingsConfiguration.class)
+        new ApplicationContextRunner().withUserConfiguration(AppointmentConfiguration.class)
+                .withInitializer(context -> org.springframework.boot.test.util.TestPropertyValues.of(
+                        "app.http-timeout=5s", "app.time-zone=America/Argentina/Buenos_Aires").applyTo(context))
+                .withBean(org.springframework.core.convert.ConversionService.class, org.springframework.boot.convert.ApplicationConversionService::getSharedInstance)
                 .withPropertyValues(PROVIDERS.settings().entrySet().stream()
                         .map(entry -> entry.getKey() + "=" + entry.getValue()).toArray(String[]::new))
                 .withPropertyValues("JWT_PRIVATE_KEY_PATH=target/test-keys/nonexistent-private.pem")

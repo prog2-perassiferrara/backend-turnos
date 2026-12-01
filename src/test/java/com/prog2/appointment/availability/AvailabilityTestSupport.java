@@ -34,7 +34,6 @@ public final class AvailabilityTestSupport implements AutoCloseable {
     public final AtomicInteger agendaCalls = new AtomicInteger();
     public final AtomicInteger occupancyCalls = new AtomicInteger();
     public final AtomicInteger tokenCalls = new AtomicInteger();
-    public final AtomicInteger integrationCalls = new AtomicInteger();
     public final AtomicInteger unexpectedCalls = new AtomicInteger();
     public final AtomicInteger invalidCredentials = new AtomicInteger();
     public final AtomicInteger agendaStatus = new AtomicInteger(200);
@@ -108,10 +107,7 @@ public final class AvailabilityTestSupport implements AutoCloseable {
             TestIntegrationSupport.respond(exchange, 401, "{}");
             return;
         }
-        if ("/api/student/integration".equals(exchange.getRequestURI().getPath())) {
-            integrationCalls.incrementAndGet();
-            TestIntegrationSupport.respond(exchange, 200, TestIntegrationSupport.configuration("PROVISIONED"));
-        } else if ("/api/appointment-occupancies".equals(exchange.getRequestURI().getPath())) {
+        if ("/api/appointment-occupancies".equals(exchange.getRequestURI().getPath())) {
             occupancyCalls.incrementAndGet();
             lastOccupancyQuery.set(exchange.getRequestURI().getRawQuery());
             Handler handler = occupancyHandler.get();

@@ -6,7 +6,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -38,7 +37,7 @@ class GetAvailabilityUseCaseTests {
                 new AppointmentOccupancy(date, LocalTime.of(10, 0), OccupancyStatus.HELD, NOW),
                 new AppointmentOccupancy(date, LocalTime.of(10, 30), OccupancyStatus.HELD, NOW.minusSeconds(1)),
                 new AppointmentOccupancy(date, LocalTime.of(10, 30), OccupancyStatus.CONFIRMED, null)),
-                Clock.fixed(NOW, ZoneOffset.UTC), ZONE);
+                Clock.fixed(NOW, ZONE));
         var result = useCase.get(15, DATE);
         assertThat(result.availableStartTimes()).containsExactly(LocalTime.of(10, 0));
         assertThat(result.professionalId()).isEqualTo(15);
@@ -70,7 +69,7 @@ class GetAvailabilityUseCaseTests {
             calls.incrementAndGet();
             return Optional.of(new ProfessionalAgenda(15, true, List.of(), null, null));
         }, (_, _) -> { throw new AssertionError("An empty agenda needs no occupancies"); },
-                Clock.fixed(afterUtcMidnight, ZoneOffset.UTC), ZONE);
+                Clock.fixed(afterUtcMidnight, ZONE));
         assertThat(useCase.get(15, DATE).availableStartTimes()).isEmpty();
         assertThat(useCase.get(15, LocalDate.of(9999, 12, 31)).availableStartTimes()).isEmpty();
         assertThat(calls).hasValue(2);
@@ -82,12 +81,12 @@ class GetAvailabilityUseCaseTests {
         var missing = new GetAvailabilityUseCaseImpl(_ -> Optional.empty(), (_, _) -> {
             centralCalls.incrementAndGet();
             return List.of();
-        }, Clock.fixed(NOW, ZoneOffset.UTC), ZONE);
+        }, Clock.fixed(NOW, ZONE));
         assertThatThrownBy(() -> missing.get(15, DATE)).hasMessage("PROFESSIONAL_NOT_FOUND");
         var disabled = new GetAvailabilityUseCaseImpl(_ -> Optional.of(agenda(false)), (_, _) -> {
             centralCalls.incrementAndGet();
             return List.of();
-        }, Clock.fixed(NOW, ZoneOffset.UTC), ZONE);
+        }, Clock.fixed(NOW, ZONE));
         assertThatThrownBy(() -> disabled.get(15, DATE)).hasMessage("PROFESSIONAL_DISABLED");
         assertThat(centralCalls).hasValue(0);
     }
@@ -96,7 +95,7 @@ class GetAvailabilityUseCaseTests {
     void doesNotNeedOccupanciesWhenAllCandidatesHaveAlreadyStarted() {
         var useCase = new GetAvailabilityUseCaseImpl(_ -> Optional.of(agenda(true)), (_, _) -> {
             throw new AssertionError("No candidate should reach central");
-        }, Clock.fixed(NOW.plusSeconds(7200), ZoneOffset.UTC), ZONE);
+        }, Clock.fixed(NOW.plusSeconds(7200), ZONE));
         assertThat(useCase.get(15, DATE).availableStartTimes()).isEmpty();
     }
 
@@ -107,7 +106,7 @@ class GetAvailabilityUseCaseTests {
         var useCase = new GetAvailabilityUseCaseImpl(_ -> Optional.of(agenda(true)), (_, _) -> {
             instant.set(NOW.plusSeconds(1800));
             return List.of();
-        }, clock, ZONE);
+        }, clock);
         assertThat(useCase.get(15, DATE).availableStartTimes())
                 .containsExactly(LocalTime.of(10, 0), LocalTime.of(10, 30));
     }
@@ -120,7 +119,7 @@ class GetAvailabilityUseCaseTests {
         var useCase = new GetAvailabilityUseCaseImpl(_ -> Optional.of(late), (_, _) -> {
             instant.set(Instant.parse("2026-11-03T03:00:00Z"));
             return List.of();
-        }, movingClock(instant), ZONE);
+        }, movingClock(instant));
         assertThat(useCase.get(15, DATE).availableStartTimes()).isEmpty();
     }
 
@@ -128,7 +127,7 @@ class GetAvailabilityUseCaseTests {
     void providerFailureIsNotConvertedToAnEmptyResult() {
         var useCase = new GetAvailabilityUseCaseImpl(_ -> Optional.of(agenda(true)), (_, _) -> {
             throw new AvailabilityGatewayException(AvailabilityFailure.OCCUPANCIES_UNAVAILABLE);
-        }, Clock.fixed(NOW, ZoneOffset.UTC), ZONE);
+        }, Clock.fixed(NOW, ZONE));
         assertThatThrownBy(() -> useCase.get(15, DATE)).isInstanceOf(AvailabilityGatewayException.class);
     }
 
@@ -140,12 +139,12 @@ class GetAvailabilityUseCaseTests {
     private static GetAvailabilityUseCaseImpl withoutProviders() {
         return new GetAvailabilityUseCaseImpl(_ -> { throw new AssertionError("Unexpected catalog call"); },
                 (_, _) -> { throw new AssertionError("Unexpected central call"); },
-                Clock.fixed(NOW, ZoneOffset.UTC), ZONE);
+                Clock.fixed(NOW, ZONE));
     }
 
     private static Clock movingClock(AtomicReference<Instant> instant) {
         return new Clock() {
-            @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public ZoneId getZone() { return ZONE; }
             @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
             @Override public Instant instant() { return instant.get(); }
         };

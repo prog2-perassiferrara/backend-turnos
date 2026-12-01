@@ -47,8 +47,6 @@ public class OpenApiConfiguration {
                 .addProperty("instance", new StringSchema().format("uri-reference"))
                 .addProperty("processId", new StringSchema().format("uuid")
                         .description("Proceso propio al que se refiere el error, cuando corresponde."))
-                .addProperty("recheckAt", new StringSchema().format("date-time")
-                        .description("Instante UTC sugerido para reconciliar el estado."))
                 .addProperty("fieldErrors", new ArraySchema().items(fieldError))
                 .required(List.of("type", STATUS_PROPERTY, "code"));
         var bearer = new SecurityScheme().type(SecurityScheme.Type.HTTP).scheme("bearer").bearerFormat("JWT")

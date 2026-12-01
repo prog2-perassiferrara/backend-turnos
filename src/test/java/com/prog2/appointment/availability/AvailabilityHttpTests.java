@@ -45,10 +45,8 @@ import com.nimbusds.jose.Payload;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.prog2.appointment.integration.TestIntegrationSupport;
 import com.prog2.appointment.integration.TestIntegrationSupport.TestClock;
-import com.prog2.appointment.integration.application.exception.TechnicalAccessUnavailableException;
 import com.prog2.appointment.integration.domain.ports.in.TechnicalAccessUseCase;
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
 
 /**
  * Recorrido HTTP/SQL completo: usuario real, filtros y clientes productivos, datos e
@@ -77,18 +75,16 @@ class AvailabilityHttpTests {
     private final JsonMapper json;
     private final JdbcTemplate jdbc;
     private final TechnicalAccessUseCase access;
-    private final TestClock clock;
     private final HttpClient http = HttpClient.newHttpClient();
     private String token;
 
     /** TestConstructor configura la entrega al constructor, sin Autowired ni inyección por campos. */
     AvailabilityHttpTests(@LocalServerPort int port, JsonMapper json, JdbcTemplate jdbc,
-            TechnicalAccessUseCase access, TestClock clock) {
+            TechnicalAccessUseCase access) {
         this.port = port;
         this.json = json;
         this.jdbc = jdbc;
         this.access = access;
-        this.clock = clock;
     }
 
     @DynamicPropertySource
@@ -104,7 +100,7 @@ class AvailabilityHttpTests {
     @BeforeEach
     void prepareUserAndQueries() throws IOException, InterruptedException {
         PROVIDERS.resetQueries();
-        await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(access.getAccess()).isNotNull());
+        assertThat(access.getToken()).isNotNull();
         String login =
                 "availability_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         String profile = json.writeValueAsString(Map.of("login", login, "password", PASSWORD,
@@ -247,11 +243,7 @@ class AvailabilityHttpTests {
         PROVIDERS.occupancyStatus.set(200);
         PROVIDERS.rotateCentralToken();
         try {
-            await().ignoreException(TechnicalAccessUnavailableException.class)
-                    .atMost(Duration.ofSeconds(8)).untilAsserted(() -> {
-                        clock.advance(Duration.ofSeconds(5));
-                        assertThat(access.getAccess().token().value()).isNotEqualTo(PROVIDERS.centralToken);
-                    });
+            assertThat(access.getToken()).isNotEqualTo(PROVIDERS.centralToken);
             assertThat(PROVIDERS.occupancyCalls).hasValue(1);
             assertThat(get(QUERY, token).statusCode()).isEqualTo(200);
             assertThat(PROVIDERS.occupancyCalls).hasValue(2);

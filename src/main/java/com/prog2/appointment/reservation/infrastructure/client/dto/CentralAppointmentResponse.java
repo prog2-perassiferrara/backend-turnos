@@ -16,6 +16,4 @@ public record CentralAppointmentResponse(
         LocalDate appointmentDate,
         LocalTime startTime,
         Long professionalId,
-        String status,
-        String professionalFirstName,
-        String professionalLastName) {}
+        String status) {}

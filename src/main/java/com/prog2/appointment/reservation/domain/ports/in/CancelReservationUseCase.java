@@ -1,14 +1,9 @@
 package com.prog2.appointment.reservation.domain.ports.in;
 
-import com.prog2.appointment.reservation.domain.model.ReservationStatus;
+import com.prog2.appointment.reservation.domain.model.ReservationProcess;
 import java.util.UUID;
 
-/** CU-08: solicitar cancelación de una reserva propia confirmada. */
+/** CU-08. Cancela una reserva propia confirmada. */
 public interface CancelReservationUseCase {
-    /**
-     * @param ownerId propietario autenticado
-     * @param processId referencia local
-     * @return resultado conocido e intención conservada; no implica cancelación completada
-     */
-    ReservationStatus cancel(long ownerId, UUID processId);
+    ReservationProcess cancel(long ownerId, UUID processId);
 }

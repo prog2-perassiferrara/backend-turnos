@@ -28,10 +28,10 @@ public final class UserReservationPatientAdapter implements ReservationPatientGa
             return new ReservationPatient(ownerId, profile.firstName(), profile.lastName());
         } catch (UserAccountUnavailableException _) {
             throw new ReservationGatewayException(
-                    ReservationFailure.STORAGE_UNAVAILABLE, false, false);
+                    ReservationFailure.STORAGE_UNAVAILABLE, false);
         } catch (IllegalArgumentException _) {
             throw new ReservationGatewayException(
-                    ReservationFailure.PROFILE_NOT_RESERVABLE, false, true);
+                    ReservationFailure.PROFILE_NOT_RESERVABLE, true);
         }
     }
 }

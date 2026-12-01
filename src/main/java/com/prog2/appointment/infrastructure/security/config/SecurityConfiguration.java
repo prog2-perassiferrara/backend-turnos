@@ -16,6 +16,10 @@ import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtAudienceValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
@@ -38,6 +42,19 @@ public class SecurityConfiguration {
     @Bean
     JwtSecurityProperties jwtSecurityProperties(TechnicalAccessProperties access, Environment environment) {
         return JwtSecurityProperties.from(access, environment);
+    }
+
+    /** Firma los JWT de usuario y de servicio con la clave privada de Turnos. */
+    @Bean
+    JwtEncoder jwtEncoder(JwtSecurityProperties properties, TechnicalAccessProperties access) {
+        return NimbusJwtEncoder.withKeyPair(properties.publicKey(), access.privateKey())
+                .algorithm(SignatureAlgorithm.RS256).build();
+    }
+
+    /** Argon2id: sal de 16 B, hash de 32 B, memoria en KiB. */
+    @Bean
+    PasswordEncoder passwordEncoder() {
+        return new Argon2PasswordEncoder(16, 32, 1, 19456, 2);
     }
 
     /**

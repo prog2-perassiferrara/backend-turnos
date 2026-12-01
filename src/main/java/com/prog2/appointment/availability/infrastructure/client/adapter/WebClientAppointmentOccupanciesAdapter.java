@@ -1,7 +1,6 @@
 package com.prog2.appointment.availability.infrastructure.client.adapter;
 
 import lombok.RequiredArgsConstructor;
-import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
@@ -10,41 +9,43 @@ import com.prog2.appointment.availability.domain.enums.OccupancyStatus;
 import com.prog2.appointment.availability.domain.exception.AvailabilityGatewayException;
 import com.prog2.appointment.availability.domain.model.AppointmentOccupancy;
 import com.prog2.appointment.availability.domain.ports.out.AppointmentOccupanciesGateway;
-import com.prog2.appointment.availability.infrastructure.client.AvailabilityHttpClient;
+import com.prog2.appointment.infrastructure.client.HttpTransport;
+import com.prog2.appointment.integration.domain.exception.TechnicalAccessUnavailableException;
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.WebClient;
 import com.prog2.appointment.availability.infrastructure.client.dto.AppointmentOccupanciesResponse;
 import com.prog2.appointment.integration.domain.ports.in.TechnicalAccessUseCase;
 
-/** Adapter de ocupaciones; compone únicamente el puerto público de integración, sin acceder a su estado interno. */
+/** Consulta en cátedra las horas confirmadas o bloqueadas de un profesional en una fecha. */
+@Component
 @RequiredArgsConstructor
-public final class WebClientAppointmentOccupanciesAdapter implements AppointmentOccupanciesGateway {
-    private final AvailabilityHttpClient client;
+public class WebClientAppointmentOccupanciesAdapter implements AppointmentOccupanciesGateway {
+    private final WebClient centralClient;
     private final TechnicalAccessUseCase access;
 
     @Override
     public List<AppointmentOccupancy> get(long professionalId, LocalDate date) {
-        String token = currentToken();
         try {
-            String path = "/api/appointment-occupancies?professionalId=" + professionalId + "&from=" + date + "&to=" + date;
-            var response = client.get(path, token, AppointmentOccupanciesResponse.class,
-                    WebClientAppointmentOccupanciesAdapter::classify);
+            var token = access.getToken();
+            var response = centralClient.get()
+                    .uri("/api/appointment-occupancies?professionalId={id}&from={from}&to={to}",
+                            professionalId, date, date)
+                    .headers(headers -> headers.setBearerAuth(token))
+                    .exchangeToMono(reply -> reply.statusCode().value() == 200
+                            ? reply.bodyToMono(AppointmentOccupanciesResponse.class)
+                            : HttpTransport.<AppointmentOccupanciesResponse>failure(reply, (status, code) -> {
+                                if (status == 401) access.reject(token);
+                                return new AvailabilityGatewayException(classify(status, code));
+                            }))
+                    .blockOptional(HttpTransport.MAX_WAIT).orElseThrow();
             return toDomain(response, professionalId, date);
         } catch (AvailabilityGatewayException failure) {
-            if (failure.failure() == AvailabilityFailure.CENTRAL_TOKEN_REJECTED) {
-                // El puerto invalida solo este token; un 401 tardío no borra una sesión más nueva.
-                access.rejectAccess(token);
-                throw new AvailabilityGatewayException(AvailabilityFailure.TECHNICAL_INTEGRATION_UNAVAILABLE);
-            }
             throw failure;
-        } catch (IllegalArgumentException | DateTimeException | NullPointerException _) {
-            throw new AvailabilityGatewayException(AvailabilityFailure.OCCUPANCIES_UNAVAILABLE);
-        }
-    }
-
-    private String currentToken() {
-        try {
-            return access.getAccess().token().value();
-        } catch (IllegalStateException _) {
+        } catch (TechnicalAccessUnavailableException _) {
             throw new AvailabilityGatewayException(AvailabilityFailure.TECHNICAL_INTEGRATION_UNAVAILABLE);
+        } catch (RuntimeException _) {
+            // Sin causa encadenada: podría contener el destino o parte del cuerpo.
+            throw new AvailabilityGatewayException(AvailabilityFailure.OCCUPANCIES_UNAVAILABLE);
         }
     }
 
@@ -67,12 +68,8 @@ public final class WebClientAppointmentOccupanciesAdapter implements Appointment
     }
 
     private static AvailabilityFailure classify(int status, String code) {
-        if (status == 401) {
-            return AvailabilityFailure.CENTRAL_TOKEN_REJECTED;
-        }
-        if (status == 403 && "STUDENT_INTEGRATION_NOT_FOUND".equals(code)) {
-            return AvailabilityFailure.TECHNICAL_INTEGRATION_UNAVAILABLE;
-        }
-        return AvailabilityFailure.OCCUPANCIES_UNAVAILABLE;
+        return status == 401 || "STUDENT_INTEGRATION_NOT_FOUND".equals(code)
+                ? AvailabilityFailure.TECHNICAL_INTEGRATION_UNAVAILABLE
+                : AvailabilityFailure.OCCUPANCIES_UNAVAILABLE;
     }
 }

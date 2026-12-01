@@ -50,4 +50,4 @@
 
 **Fuentes:** [enunciado, sección 8](../../../PROJECT_STATEMENT-v1.md); [anexo, secciones 15.1 y 18](../../../INTEGRATION_REFERENCE-v2.md); [aclaración sobre creación incierta](../../../dudas_Slack.md#duda-18-resuelta).
 
-**Contrato vigente:** [recuperación e incertidumbre](../ARQUITECTURA.md#recovery-cancelación-y-límites-operativos). No hay consulta de holds ni idempotencia central para recuperar IDs perdidos. Los checkpoints inciertos se reconcilian, sin rescatar commits como éxito inmediato ni repetir confirmaciones a ciegas.
+**Contrato vigente:** [recuperación e incertidumbre](../ARQUITECTURA.md#recuperación-cancelación-y-límites-operativos). No hay consulta de holds ni idempotencia central para recuperar IDs perdidos. Los procesos con hold conocido se consultan en cátedra, sin repetir ningún POST.

@@ -9,7 +9,7 @@ La documentación vigente está en el [README de ejecución](../../README.md),
 [arquitectura y modelo](../ARQUITECTURA.md) y [contratos](../CONTRATOS.md).
 Las simplificaciones sustituyeron abandono, certificación por GET/List, inbox con
 replay y ciclos versionados de cancelación. El acceso técnico vigente incluye
-[readquisición bajo demanda](../ARQUITECTURA.md#recovery-cancelación-y-límites-operativos).
+[obtención bajo demanda](../ARQUITECTURA.md#recuperación-cancelación-y-límites-operativos).
 
 | Antecedente | Documentos conservados |
 | --- | --- |
@@ -25,6 +25,8 @@ replay y ciclos versionados de cancelación. El acceso técnico vigente incluye
 | Cancelación/abandono original | [SPEC](cancelacion-abandono/SPEC.md), [PLAN](cancelacion-abandono/PLAN.md), [TASKS](cancelacion-abandono/TASKS.md) |
 | Recuperación | [SPEC](recuperacion-procesos/SPEC.md), [PLAN](recuperacion-procesos/PLAN.md), [TASKS](recuperacion-procesos/TASKS.md) |
 | Simplificación, Etapas 1 a 6 | [SPEC](simplificacion-reservas/SPEC.md), [PLAN](simplificacion-reservas/PLAN.md), [TASKS](simplificacion-reservas/TASKS.md) |
+| Ciclo de reserva | [SPEC](ciclo-reserva/SPEC.md), [PLAN](ciclo-reserva/PLAN.md), [TASKS](ciclo-reserva/TASKS.md) |
+| Obtención del acceso técnico | [SPEC](acceso-tecnico/SPEC.md), [PLAN](acceso-tecnico/PLAN.md), [TASKS](acceso-tecnico/TASKS.md) |
 | OpenAPI, Swagger UI y timeout de integración | [SPEC](openapi-swagger/SPEC.md), [PLAN](openapi-swagger/PLAN.md), [TASKS](openapi-swagger/TASKS.md) |
 
 Se conservan resultados y revisiones originales; nombres de logs o ensayos temporales

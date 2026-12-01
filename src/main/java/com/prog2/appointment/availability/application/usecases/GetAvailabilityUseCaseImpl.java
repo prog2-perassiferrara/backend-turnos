@@ -3,8 +3,8 @@ package com.prog2.appointment.availability.application.usecases;
 import lombok.RequiredArgsConstructor;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.List;
+import org.springframework.stereotype.Component;
 import java.util.stream.Collectors;
 import com.prog2.appointment.availability.application.exception.AvailabilityException;
 import com.prog2.appointment.availability.domain.enums.AvailabilityFailure;
@@ -14,16 +14,18 @@ import com.prog2.appointment.availability.domain.ports.in.GetAvailabilityUseCase
 import com.prog2.appointment.availability.domain.ports.out.AppointmentOccupanciesGateway;
 import com.prog2.appointment.availability.domain.ports.out.ProfessionalAgendaGateway;
 
-/** Orquesta CU-03 mediante puertos; no conoce JWT, HTTP, almacenamiento ni estado de otra consulta. */
+/** CU-03. Resta las ocupaciones de cátedra a los horarios de la agenda vigente. */
+@Component
 @RequiredArgsConstructor
-public final class GetAvailabilityUseCaseImpl implements GetAvailabilityUseCase {
+public class GetAvailabilityUseCaseImpl implements GetAvailabilityUseCase {
     private final ProfessionalAgendaGateway agendas;
     private final AppointmentOccupanciesGateway occupancies;
+    /** Reloj en la zona de atención. */
     private final Clock clock;
-    private final ZoneId zone;
 
     @Override
     public Availability get(long professionalId, LocalDate date) {
+        var zone = clock.getZone();
         var admittedAt = clock.instant().atZone(zone).toLocalDateTime();
         if (professionalId <= 0 || date == null || date.isBefore(admittedAt.toLocalDate())) {
             throw new AvailabilityException(AvailabilityFailure.INVALID_AVAILABILITY_QUERY);
