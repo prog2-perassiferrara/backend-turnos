@@ -2,6 +2,7 @@ package com.prog2.appointment.user.infrastructure.persistence.adapter;
 
 import lombok.RequiredArgsConstructor;
 import java.sql.SQLException;
+import java.time.Clock;
 import java.util.Optional;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
@@ -12,18 +13,25 @@ import com.prog2.appointment.user.domain.model.RegistrationData;
 import com.prog2.appointment.user.domain.model.UserAccount;
 import com.prog2.appointment.user.domain.model.UserProfile;
 import com.prog2.appointment.user.domain.ports.out.UserAccountRepository;
-import com.prog2.appointment.user.infrastructure.persistence.service.TransactionalUserAccountStore;
+import com.prog2.appointment.user.infrastructure.persistence.mapper.UserAccountMapper;
+import com.prog2.appointment.user.infrastructure.persistence.repository.JpaUserAccountRepository;
 
-/** Adapter/Repository: traduce errores técnicos después del proxy, sin propagar SQL ni datos privados. */
+/**
+ * Adapter/Repository: traduce errores técnicos sin propagar SQL ni datos privados.
+ * Cada llamada al repositorio Spring Data es su propia transacción corta; como ocurre dentro del try,
+ * también se traducen la falta de conexión y los fallos de commit.
+ */
 @Component
 @RequiredArgsConstructor
 public final class JpaUserAccountAdapter implements UserAccountRepository {
-    private final TransactionalUserAccountStore store;
+    private final JpaUserAccountRepository repository;
+    private final UserAccountMapper mapper;
+    private final Clock clock;
 
     @Override
     public void createActiveUser(RegistrationData data, String passwordHash) {
         try {
-            store.create(data, passwordHash);
+            repository.saveAndFlush(mapper.toEntity(data, passwordHash, clock.instant()));
         } catch (DataAccessException | TransactionException failure) {
             if (isDuplicateIdentifier(failure)) {
                 throw new UserIdentifierAlreadyUsedException();
@@ -35,7 +43,7 @@ public final class JpaUserAccountAdapter implements UserAccountRepository {
     @Override
     public Optional<UserAccount> findByIdentifier(String normalizedIdentifier) {
         try {
-            return store.findByIdentifier(normalizedIdentifier);
+            return repository.findByIdentifier(normalizedIdentifier).map(mapper::toDomain);
         } catch (DataAccessException | TransactionException _) {
             throw new UserAccountUnavailableException();
         }
@@ -43,7 +51,7 @@ public final class JpaUserAccountAdapter implements UserAccountRepository {
 
     @Override
     public Optional<UserProfile> findProfileById(long id) {
-        try { return store.findProfileById(id); }
+        try { return repository.findById(id).map(mapper::toProfile); }
         catch (DataAccessException | TransactionException _) { throw new UserAccountUnavailableException(); }
     }
 
