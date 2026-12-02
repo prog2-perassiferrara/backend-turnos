@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import com.prog2.appointment.integration.infrastructure.client.mapper.TechnicalTokenMapper;
 
 /** Acceso técnico contra un Catálogo ficticio que valida el JWT de servicio. */
 @Timeout(20)
@@ -35,7 +36,7 @@ class TechnicalAccessTests {
     void setup() {
         var client = HttpTransport.client(providers.catalogUrl(), Duration.ofMillis(500));
         access = new TechnicalAccessUseCaseImpl(
-                new WebClientCatalogTechnicalTokenAdapter(client, TestIntegrationSupport.issuer(clock)), clock);
+                new WebClientCatalogTechnicalTokenAdapter(client, TestIntegrationSupport.issuer(clock), new TechnicalTokenMapper()), clock);
     }
 
     @AfterEach

@@ -27,6 +27,7 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import com.prog2.appointment.reservation.infrastructure.client.mapper.CentralAppointmentMapper;
 
 /** Clientes REST contra un servidor ficticio: contrato, rechazos e incertidumbre, siempre con un solo intento. */
 @Timeout(15)
@@ -42,7 +43,7 @@ class ReservationGatewayTests {
         var timeout = Duration.ofMillis(500);
         var client = HttpTransport.client(URI.create(providers.settings().get("CATEDRA_BASE_URL")), timeout);
         holds = new WebClientAppointmentHoldAdapter(client, access);
-        central = new WebClientCentralAppointmentAdapter(client, access);
+        central = new WebClientCentralAppointmentAdapter(client, access, new CentralAppointmentMapper());
     }
 
     @AfterEach

@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import com.prog2.appointment.user.domain.ports.in.AuthenticateUserUseCase;
 import com.prog2.appointment.user.infrastructure.web.dto.AuthenticationRequest;
+import com.prog2.appointment.user.infrastructure.web.mapper.UserDtoMapper;
 import com.prog2.appointment.user.infrastructure.web.dto.AuthenticationResponse;
 
 /**
@@ -26,6 +27,7 @@ import com.prog2.appointment.user.infrastructure.web.dto.AuthenticationResponse;
 @RestController
 @RequiredArgsConstructor
 public final class AuthenticationController {
+    private final UserDtoMapper mapper;
         private final AuthenticateUserUseCase authentication;
 
         /**
@@ -46,6 +48,6 @@ public final class AuthenticationController {
                 var token = authentication.authenticate(request.username(), request.password(), request.rememberMe());
                 return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token.value())
-                                .body(new AuthenticationResponse(token.value()));
+                                .body(mapper.toResponse(token));
         }
 }

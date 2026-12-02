@@ -11,6 +11,7 @@ import java.text.ParseException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import com.prog2.appointment.integration.infrastructure.client.mapper.TechnicalTokenMapper;
 
 /** Pide el JWT técnico a Catálogo, con un JWT de servicio firmado para la consulta. */
 @Component
@@ -18,6 +19,7 @@ import org.springframework.web.reactive.function.client.WebClient;
 public class WebClientCatalogTechnicalTokenAdapter implements CatalogTechnicalTokenGateway {
     private final WebClient catalogClient;
     private final ServiceTokenIssuer issuer;
+    private final TechnicalTokenMapper mapper;
 
     @Override
     public TechnicalToken fetchToken() {
@@ -26,16 +28,10 @@ public class WebClientCatalogTechnicalTokenAdapter implements CatalogTechnicalTo
                     .headers(headers -> headers.setBearerAuth(issuer.issue()))
                     .retrieve().bodyToMono(TechnicalTokenResponse.class)
                     .blockOptional(HttpTransport.MAX_WAIT).orElseThrow();
-            return toDomain(response.idToken());
+            return mapper.toDomain(response.idToken());
         } catch (ParseException | RuntimeException _) {
             // Sin causa encadenada: podría contener el cuerpo con el JWT.
             throw new TechnicalAccessUnavailableException("CATALOG_TOKEN_UNAVAILABLE");
         }
-    }
-
-    /** Lee el vencimiento sin verificar la firma: quien valida el JWT técnico es cátedra. */
-    private static TechnicalToken toDomain(String token) throws ParseException {
-        var expiration = JWTParser.parse(token).getJWTClaimsSet().getExpirationTime();
-        return new TechnicalToken(token, expiration == null ? null : expiration.toInstant());
     }
 }

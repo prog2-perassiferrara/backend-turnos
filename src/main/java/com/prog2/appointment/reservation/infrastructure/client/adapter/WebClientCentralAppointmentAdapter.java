@@ -17,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.client.WebClient;
+import com.prog2.appointment.reservation.infrastructure.client.mapper.CentralAppointmentMapper;
 
 /** Consulta y cancela reservas en cátedra. No usa filtros de fecha porque hoy responden 500. */
 @Component
@@ -26,6 +27,7 @@ public class WebClientCentralAppointmentAdapter implements CentralAppointmentGat
     private static final int MAX_PAGES = 5;
     private final WebClient centralClient;
     private final TechnicalAccessUseCase access;
+    private final CentralAppointmentMapper mapper;
 
     @Override
     public Optional<CentralAppointment> find(ReservationProcess process) {
@@ -36,7 +38,7 @@ public class WebClientCentralAppointmentAdapter implements CentralAppointmentGat
                 var match = Stream.of(rows)
                         .filter(row -> process.hold().centralProcessId().equals(row.reservationProcessId()))
                         .findFirst();
-                if (match.isPresent()) return match.map(WebClientCentralAppointmentAdapter::toDomain);
+                if (match.isPresent()) return match.map(mapper::toDomain);
                 if (rows.length < PAGE_SIZE) return Optional.empty();
             }
         } catch (RuntimeException _) {
@@ -58,12 +60,6 @@ public class WebClientCentralAppointmentAdapter implements CentralAppointmentGat
                             return unavailable();
                         }))
                 .blockOptional(HttpTransport.MAX_WAIT).orElseThrow();
-    }
-
-    private static CentralAppointment toDomain(CentralAppointmentResponse row) {
-        return new CentralAppointment(row.reservationProcessId(), row.externalPatientId(),
-                new ReservationSelection(row.professionalId(), row.appointmentDate(), row.startTime()),
-                row.reservationId(), CentralAppointmentState.valueOf(row.status()));
     }
 
     @Override

@@ -31,7 +31,7 @@ import com.prog2.appointment.user.domain.ports.in.AuthenticateUserUseCase;
 import com.prog2.appointment.user.domain.ports.in.RegisterUserUseCase;
 import com.prog2.appointment.user.infrastructure.web.controller.AuthenticationController;
 import com.prog2.appointment.user.infrastructure.web.controller.RegistrationController;
-import com.prog2.appointment.user.infrastructure.web.mapper.RegistrationDtoMapper;
+import com.prog2.appointment.user.infrastructure.web.mapper.UserDtoMapper;
 
 import static org.mockito.Mockito.mock;
 
@@ -42,7 +42,7 @@ import static org.mockito.Mockito.mock;
         FlywayAutoConfiguration.class, KafkaAutoConfiguration.class})
 @Import({OpenApiConfiguration.class, SecurityConfiguration.class, RegistrationController.class,
         AuthenticationController.class, AvailabilityController.class, ReservationController.class,
-        RegistrationDtoMapper.class, AvailabilityDtoMapper.class, ReservationDtoMapper.class})
+        UserDtoMapper.class, AvailabilityDtoMapper.class, ReservationDtoMapper.class})
 class OpenApiTestConfiguration {
     @Bean
     Clock clock() {

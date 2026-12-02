@@ -11,8 +11,9 @@ import com.prog2.appointment.reservation.infrastructure.persistence.entity.Phone
 import com.prog2.appointment.reservation.infrastructure.persistence.entity.ReservationProcessEntity;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
+import java.time.Instant;
 
-/** Traduce las entidades JPA al dominio. */
+/** Traduce entre el dominio y las entidades JPA de reservas. */
 @Component
 public class ReservationPersistenceMapper {
     public ReservationProcess toDomain(ReservationProcessEntity entity) {
@@ -39,5 +40,48 @@ public class ReservationPersistenceMapper {
         return new PhoneSubmission(UUID.fromString(entity.getId()), UUID.fromString(entity.getProcessId()),
                 entity.getCentralProcessId(), entity.getHoldId(), entity.getRequestEventId(),
                 entity.getPhoneNumber(), entity.getOccurredAt(), entity.getExpiresAt());
+    }
+
+    /** @return fila nueva con la intención inicial; JPA asigna la versión al insertarla */
+    public ReservationProcessEntity toEntity(ReservationProcess process, Instant now) {
+        var entity = new ReservationProcessEntity();
+        entity.setId(process.id().toString());
+        entity.setOwnerId(process.patient().ownerId());
+        entity.setPatientFirstName(process.patient().firstName());
+        entity.setPatientLastName(process.patient().lastName());
+        entity.setProfessionalId(process.selection().professionalId());
+        entity.setAppointmentDate(process.selection().date());
+        entity.setStartTime(process.selection().startTime());
+        if (process.professionalName() != null) {
+            entity.setProfessionalFirstName(process.professionalName().firstName());
+            entity.setProfessionalLastName(process.professionalName().lastName());
+        }
+        entity.setCreatedAt(now);
+        apply(entity, process, now);
+        return entity;
+    }
+
+    /**
+     * Copia a la fila cargada lo que puede cambiar. Se modifica esa misma instancia, y no una nueva, para que
+     * JPA conserve la versión y detecte otra escritura simultánea. El dueño y la selección quedan fijos.
+     */
+    public void apply(ReservationProcessEntity entity, ReservationProcess process, Instant now) {
+        entity.setPhase(process.phase().name());
+        if (process.hold() != null) {
+            entity.setHoldId(process.hold().holdId());
+            entity.setCentralProcessId(process.hold().centralProcessId());
+            entity.setExpiresAt(process.hold().expiresAt());
+        }
+        entity.setRequestEventId(process.requestEventId());
+        entity.setReservationId(process.reservationId());
+        entity.setReasonCode(process.reasonCode());
+        entity.setClosedAt(process.closedAt());
+        entity.setUpdatedAt(now);
+    }
+
+    public PhoneSubmissionEntity toEntity(PhoneSubmission phone) {
+        return new PhoneSubmissionEntity(phone.id().toString(), phone.processId().toString(),
+                phone.centralProcessId(), phone.holdId(), phone.requestEventId(), phone.phoneNumber(),
+                phone.occurredAt(), phone.expiresAt(), null, null);
     }
 }

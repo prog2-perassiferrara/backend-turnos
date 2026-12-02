@@ -34,6 +34,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import com.prog2.appointment.availability.infrastructure.client.mapper.AvailabilityClientMapper;
 
 /** Transporte y adaptación reales, con firmas y servidores HTTP separados para detectar cruces de credenciales. */
 @Timeout(30)
@@ -50,7 +51,7 @@ class AvailabilityClientTests {
         when(access.getToken()).thenReturn(providers.centralToken);
         var issuer = TestIntegrationSupport.issuer(Clock.fixed(AvailabilityTestSupport.NOW, ZoneOffset.UTC));
         catalog = new WebClientProfessionalAgendaAdapter(
-                HttpTransport.client(providers.catalogUrl(), Duration.ofSeconds(5)), issuer);
+                HttpTransport.client(providers.catalogUrl(), Duration.ofSeconds(5)), issuer, new AvailabilityClientMapper());
         central = central(Duration.ofSeconds(5));
     }
 
@@ -250,7 +251,7 @@ class AvailabilityClientTests {
     }
 
     private WebClientAppointmentOccupanciesAdapter central(Duration timeout) {
-        return new WebClientAppointmentOccupanciesAdapter(HttpTransport.client(providers.centralUrl(), timeout), access);
+        return new WebClientAppointmentOccupanciesAdapter(HttpTransport.client(providers.centralUrl(), timeout), access, new AvailabilityClientMapper());
     }
 
     private void catalogFails(AvailabilityFailure expected) {

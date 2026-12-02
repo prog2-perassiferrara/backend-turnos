@@ -1,12 +1,12 @@
 package com.prog2.appointment.reservation.infrastructure.persistence.entity;
 
-import com.prog2.appointment.reservation.domain.model.PhoneSubmission;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import lombok.AccessLevel;
+import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -15,6 +15,7 @@ import lombok.NoArgsConstructor;
 @Getter
 @Table(name = "reservation_phone_submission")
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
+@AllArgsConstructor
 public class PhoneSubmissionEntity {
     @Id
     private String id;
@@ -45,15 +46,4 @@ public class PhoneSubmissionEntity {
 
     @Column(name = "closed_at")
     private Instant closedAt;
-
-    public PhoneSubmissionEntity(PhoneSubmission phone) {
-        id = phone.id().toString();
-        processId = phone.processId().toString();
-        centralProcessId = phone.centralProcessId();
-        holdId = phone.holdId();
-        requestEventId = phone.requestEventId();
-        phoneNumber = phone.phoneNumber();
-        occurredAt = phone.occurredAt();
-        expiresAt = phone.expiresAt();
-    }
 }

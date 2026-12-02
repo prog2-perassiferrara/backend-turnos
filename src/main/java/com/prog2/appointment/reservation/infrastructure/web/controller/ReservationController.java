@@ -20,7 +20,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import com.prog2.appointment.reservation.domain.ports.in.SubmitReservationPhoneUseCase;
 import com.prog2.appointment.reservation.domain.ports.in.GetReservationProcessUseCase;
-import com.prog2.appointment.reservation.domain.model.SubmitPhoneRequest;
 import com.prog2.appointment.reservation.infrastructure.web.dto.SubmitPhoneBody;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -134,7 +133,7 @@ public final class ReservationController {
                 var result = submit.submit(
                                 Long.parseLong(jwt.getSubject()),
                                 processId,
-                                new SubmitPhoneRequest(body.requestId(), body.phoneNumber()));
+                                mapper.toRequest(body));
                 return ResponseEntity.status(result.replayed() ? HttpStatus.OK : HttpStatus.ACCEPTED)
                                 .cacheControl(CacheControl.noStore())
                                 .body(mapper.toResponse(result.status()));
