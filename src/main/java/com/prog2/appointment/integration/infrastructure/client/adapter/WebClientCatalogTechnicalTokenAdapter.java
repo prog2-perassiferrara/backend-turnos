@@ -1,6 +1,5 @@
 package com.prog2.appointment.integration.infrastructure.client.adapter;
 
-import com.nimbusds.jwt.JWTParser;
 import com.prog2.appointment.infrastructure.client.HttpTransport;
 import com.prog2.appointment.infrastructure.security.jwt.ServiceTokenIssuer;
 import com.prog2.appointment.integration.domain.exception.TechnicalAccessUnavailableException;

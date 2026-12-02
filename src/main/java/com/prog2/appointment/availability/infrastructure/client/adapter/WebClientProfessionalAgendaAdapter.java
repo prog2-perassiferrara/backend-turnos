@@ -1,14 +1,10 @@
 package com.prog2.appointment.availability.infrastructure.client.adapter;
 
 import lombok.RequiredArgsConstructor;
-import java.time.DayOfWeek;
-import java.time.LocalTime;
-import java.util.Objects;
 import java.util.Optional;
 import com.prog2.appointment.availability.domain.enums.AvailabilityFailure;
 import com.prog2.appointment.availability.domain.exception.AvailabilityGatewayException;
 import com.prog2.appointment.availability.domain.model.ProfessionalAgenda;
-import com.prog2.appointment.availability.domain.model.WeeklySchedule;
 import com.prog2.appointment.availability.domain.ports.out.ProfessionalAgendaGateway;
 import com.prog2.appointment.infrastructure.client.HttpTransport;
 import org.springframework.stereotype.Component;

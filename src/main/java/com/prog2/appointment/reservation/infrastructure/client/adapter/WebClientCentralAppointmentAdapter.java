@@ -2,12 +2,10 @@ package com.prog2.appointment.reservation.infrastructure.client.adapter;
 
 import com.prog2.appointment.infrastructure.client.HttpTransport;
 import com.prog2.appointment.integration.domain.ports.in.TechnicalAccessUseCase;
-import com.prog2.appointment.reservation.domain.enums.CentralAppointmentState;
 import com.prog2.appointment.reservation.domain.enums.ReservationFailure;
 import com.prog2.appointment.reservation.domain.exception.ReservationGatewayException;
 import com.prog2.appointment.reservation.domain.model.CentralAppointment;
 import com.prog2.appointment.reservation.domain.model.ReservationProcess;
-import com.prog2.appointment.reservation.domain.model.ReservationSelection;
 import com.prog2.appointment.reservation.domain.ports.out.CentralAppointmentGateway;
 import com.prog2.appointment.reservation.infrastructure.client.dto.CancellationResponse;
 import com.prog2.appointment.reservation.infrastructure.client.dto.CentralAppointmentResponse;

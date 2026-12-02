@@ -2,10 +2,8 @@ package com.prog2.appointment.availability.infrastructure.client.adapter;
 
 import lombok.RequiredArgsConstructor;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.util.List;
 import com.prog2.appointment.availability.domain.enums.AvailabilityFailure;
-import com.prog2.appointment.availability.domain.enums.OccupancyStatus;
 import com.prog2.appointment.availability.domain.exception.AvailabilityGatewayException;
 import com.prog2.appointment.availability.domain.model.AppointmentOccupancy;
 import com.prog2.appointment.availability.domain.ports.out.AppointmentOccupanciesGateway;
