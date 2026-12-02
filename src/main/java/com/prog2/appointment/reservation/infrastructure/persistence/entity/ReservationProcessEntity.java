@@ -1,6 +1,5 @@
 package com.prog2.appointment.reservation.infrastructure.persistence.entity;
 
-import com.prog2.appointment.reservation.domain.model.ReservationProcess;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -12,12 +11,14 @@ import java.time.LocalTime;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import lombok.Setter;
 
-/** Estado JPA del proceso, separado del modelo de dominio. */
+/** Estado JPA del proceso, separado del modelo de dominio. La conversión está en ReservationPersistenceMapper. */
 @Entity
 @Getter
+@Setter
 @Table(name = "reservation_process")
-@NoArgsConstructor(access = AccessLevel.PROTECTED)
+@NoArgsConstructor
 public class ReservationProcessEntity {
     @Id
     private String id;
@@ -68,6 +69,7 @@ public class ReservationProcessEntity {
 
     /** Hibernate la compara al guardar y rechaza la escritura si otra transacción modificó la fila. */
     @Version
+    @Setter(AccessLevel.NONE)
     private Long version;
 
     @Column(name = "closed_at")
@@ -78,35 +80,4 @@ public class ReservationProcessEntity {
 
     @Column(name = "updated_at")
     private Instant updatedAt;
-
-    public ReservationProcessEntity(ReservationProcess process, Instant now) {
-        id = process.id().toString();
-        ownerId = process.patient().ownerId();
-        patientFirstName = process.patient().firstName();
-        patientLastName = process.patient().lastName();
-        professionalId = process.selection().professionalId();
-        appointmentDate = process.selection().date();
-        startTime = process.selection().startTime();
-        if (process.professionalName() != null) {
-            professionalFirstName = process.professionalName().firstName();
-            professionalLastName = process.professionalName().lastName();
-        }
-        createdAt = now;
-        apply(process, now);
-    }
-
-    /** Copia solo lo que puede cambiar. El dueño y la selección quedan fijos desde el inicio. */
-    public void apply(ReservationProcess process, Instant now) {
-        phase = process.phase().name();
-        if (process.hold() != null) {
-            holdId = process.hold().holdId();
-            centralProcessId = process.hold().centralProcessId();
-            expiresAt = process.hold().expiresAt();
-        }
-        requestEventId = process.requestEventId();
-        reservationId = process.reservationId();
-        reasonCode = process.reasonCode();
-        closedAt = process.closedAt();
-        updatedAt = now;
-    }
 }

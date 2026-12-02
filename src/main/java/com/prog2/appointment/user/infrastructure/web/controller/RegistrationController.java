@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import com.prog2.appointment.user.domain.ports.in.RegisterUserUseCase;
 import com.prog2.appointment.user.infrastructure.web.dto.RegistrationRequest;
-import com.prog2.appointment.user.infrastructure.web.mapper.RegistrationDtoMapper;
+import com.prog2.appointment.user.infrastructure.web.mapper.UserDtoMapper;
 
 /**
  * Adaptador HTTP público de CU-01; el 201 confirma el alta antes del login
@@ -27,7 +27,7 @@ import com.prog2.appointment.user.infrastructure.web.mapper.RegistrationDtoMappe
 @RequiredArgsConstructor
 public final class RegistrationController {
         private final RegisterUserUseCase registration;
-        private final RegistrationDtoMapper mapper;
+        private final UserDtoMapper mapper;
 
         /**
          * @return 201 sin cuerpo ni JWT; KMP ejecuta luego authenticate sin otra acción

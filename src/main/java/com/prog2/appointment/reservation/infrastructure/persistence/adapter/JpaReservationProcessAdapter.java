@@ -4,7 +4,6 @@ import com.prog2.appointment.reservation.domain.exception.ReservationConflictExc
 import com.prog2.appointment.reservation.domain.model.OwnReservationPage;
 import com.prog2.appointment.reservation.domain.model.ReservationProcess;
 import com.prog2.appointment.reservation.domain.ports.out.ReservationProcessRepository;
-import com.prog2.appointment.reservation.infrastructure.persistence.entity.ReservationProcessEntity;
 import com.prog2.appointment.reservation.infrastructure.persistence.mapper.ReservationPersistenceMapper;
 import com.prog2.appointment.reservation.infrastructure.persistence.repository.JpaReservationProcessRepository;
 import java.time.Clock;
@@ -66,7 +65,7 @@ public class JpaReservationProcessAdapter implements ReservationProcessRepositor
     @Transactional
     public ReservationProcess create(ReservationProcess process) {
         try {
-            processes.saveAndFlush(new ReservationProcessEntity(process, clock.instant()));
+            processes.saveAndFlush(mapper.toEntity(process, clock.instant()));
             return process;
         } catch (DataIntegrityViolationException _) {
             throw new ReservationConflictException();
@@ -81,7 +80,7 @@ public class JpaReservationProcessAdapter implements ReservationProcessRepositor
         var after = change.apply(before);
         if (after.equals(before)) return before;
         try {
-            entity.apply(after, clock.instant());
+            mapper.apply(entity, after, clock.instant());
             processes.flush();
             return after;
         } catch (OptimisticLockingFailureException _) {

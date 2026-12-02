@@ -3,6 +3,7 @@ package com.prog2.appointment.user.infrastructure.persistence.entity;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import lombok.Getter;
+import lombok.Setter;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Set;
@@ -15,16 +16,17 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
-import com.prog2.appointment.user.domain.model.RegistrationData;
 
 /** Cuenta local persistida; no se enlaza directamente con JSON ni sale de infraestructura. */
 @Entity
 @Table(name = "app_user")
-@NoArgsConstructor(access = AccessLevel.PROTECTED)
+@Setter
+@NoArgsConstructor
 public class UserAccountEntity {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     @Getter
+    @Setter(AccessLevel.NONE)
     private Long id;
     @Column(nullable = false, length = 50)
     private String login;
@@ -60,28 +62,6 @@ public class UserAccountEntity {
     @CollectionTable(name = "user_authority", joinColumns = @JoinColumn(name = "user_id"))
     @Column(name = "authority", nullable = false, length = 50)
     private Set<String> authorities = new HashSet<>();
-
-    /**
-     * Materializa el contrato createActiveUser: identidad, activación, autoridad y auditoría propios.
-     * @param data perfil validado y normalizado
-     * @param passwordHash contraseña protegida antes de abrir la transacción
-     * @param now instante UTC del reloj inyectado
-     */
-    public UserAccountEntity(RegistrationData data, String passwordHash, Instant now) {
-        this.login = data.login();
-        this.email = data.email();
-        this.firstName = data.firstName();
-        this.lastName = data.lastName();
-        this.imageUrl = data.imageUrl();
-        this.langKey = data.langKey();
-        this.passwordHash = passwordHash;
-        this.activated = true;
-        this.createdAt = now;
-        this.lastModifiedAt = now;
-        this.identifiers.add(login);
-        this.identifiers.add(email);
-        this.authorities.add("ROLE_USER");
-    }
 
     public Set<String> getAuthorities() {
         return Set.copyOf(authorities);

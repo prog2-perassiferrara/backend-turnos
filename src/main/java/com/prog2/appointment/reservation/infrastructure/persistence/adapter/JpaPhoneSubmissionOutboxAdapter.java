@@ -2,7 +2,6 @@ package com.prog2.appointment.reservation.infrastructure.persistence.adapter;
 
 import com.prog2.appointment.reservation.domain.model.PhoneSubmission;
 import com.prog2.appointment.reservation.domain.ports.out.PhoneSubmissionOutbox;
-import com.prog2.appointment.reservation.infrastructure.persistence.entity.PhoneSubmissionEntity;
 import com.prog2.appointment.reservation.infrastructure.persistence.mapper.ReservationPersistenceMapper;
 import com.prog2.appointment.reservation.infrastructure.persistence.repository.JpaPhoneSubmissionRepository;
 import java.time.Instant;
@@ -34,7 +33,7 @@ public class JpaPhoneSubmissionOutboxAdapter implements PhoneSubmissionOutbox {
     @Transactional
     public void add(PhoneSubmission submission) {
         phones.closeActive(submission.processId().toString(), submission.occurredAt());
-        phones.saveAndFlush(new PhoneSubmissionEntity(submission));
+        phones.saveAndFlush(mapper.toEntity(submission));
     }
 
     @Override

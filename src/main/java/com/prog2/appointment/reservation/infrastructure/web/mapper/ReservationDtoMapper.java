@@ -12,6 +12,8 @@ import com.prog2.appointment.reservation.domain.model.ReservationSelection;
 import com.prog2.appointment.reservation.domain.model.StartReservationRequest;
 import com.prog2.appointment.reservation.infrastructure.web.dto.ReservationProcessResponse;
 import com.prog2.appointment.reservation.infrastructure.web.dto.StartReservationBody;
+import com.prog2.appointment.reservation.infrastructure.web.dto.SubmitPhoneBody;
+import com.prog2.appointment.reservation.domain.model.SubmitPhoneRequest;
 
 /**
  * Traduce DTO/modelos propios sin trasladar identidades proporcionadas libremente por el cliente.
@@ -41,6 +43,10 @@ public final class ReservationDtoMapper {
         return new StartReservationRequest(
                 body.requestId(),
                 new ReservationSelection(body.professionalId(), body.date(), body.startTime()));
+    }
+
+    public SubmitPhoneRequest toRequest(SubmitPhoneBody body) {
+        return new SubmitPhoneRequest(body.requestId(), body.phoneNumber());
     }
 
     public ReservationProcessResponse toResponse(ReservationProcess process) {

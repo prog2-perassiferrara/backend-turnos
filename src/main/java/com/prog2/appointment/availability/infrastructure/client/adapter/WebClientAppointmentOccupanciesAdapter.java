@@ -2,10 +2,8 @@ package com.prog2.appointment.availability.infrastructure.client.adapter;
 
 import lombok.RequiredArgsConstructor;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.util.List;
 import com.prog2.appointment.availability.domain.enums.AvailabilityFailure;
-import com.prog2.appointment.availability.domain.enums.OccupancyStatus;
 import com.prog2.appointment.availability.domain.exception.AvailabilityGatewayException;
 import com.prog2.appointment.availability.domain.model.AppointmentOccupancy;
 import com.prog2.appointment.availability.domain.ports.out.AppointmentOccupanciesGateway;
@@ -15,6 +13,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import com.prog2.appointment.availability.infrastructure.client.dto.AppointmentOccupanciesResponse;
 import com.prog2.appointment.integration.domain.ports.in.TechnicalAccessUseCase;
+import com.prog2.appointment.availability.infrastructure.client.mapper.AvailabilityClientMapper;
 
 /** Consulta en cátedra las horas confirmadas o bloqueadas de un profesional en una fecha. */
 @Component
@@ -22,6 +21,7 @@ import com.prog2.appointment.integration.domain.ports.in.TechnicalAccessUseCase;
 public class WebClientAppointmentOccupanciesAdapter implements AppointmentOccupanciesGateway {
     private final WebClient centralClient;
     private final TechnicalAccessUseCase access;
+    private final AvailabilityClientMapper mapper;
 
     @Override
     public List<AppointmentOccupancy> get(long professionalId, LocalDate date) {
@@ -38,7 +38,7 @@ public class WebClientAppointmentOccupanciesAdapter implements AppointmentOccupa
                                 return new AvailabilityGatewayException(classify(status, code));
                             }))
                     .blockOptional(HttpTransport.MAX_WAIT).orElseThrow();
-            return toDomain(response, professionalId, date);
+            return mapper.toDomain(response, professionalId, date);
         } catch (AvailabilityGatewayException failure) {
             throw failure;
         } catch (TechnicalAccessUnavailableException _) {
@@ -47,24 +47,6 @@ public class WebClientAppointmentOccupanciesAdapter implements AppointmentOccupa
             // Sin causa encadenada: podría contener el destino o parte del cuerpo.
             throw new AvailabilityGatewayException(AvailabilityFailure.OCCUPANCIES_UNAVAILABLE);
         }
-    }
-
-    private static List<AppointmentOccupancy> toDomain(AppointmentOccupanciesResponse response, long id, LocalDate date) {
-        if (!Long.valueOf(id).equals(response.professionalId()) || !date.equals(response.from())
-                || !date.equals(response.to())) {
-            throw new IllegalArgumentException("Inconsistent occupancy range");
-        }
-        return response.occupancies().stream().map(position -> {
-            if (!date.equals(position.date())) {
-                throw new IllegalArgumentException("Inconsistent occupancy date");
-            }
-            var time = LocalTime.parse(position.startTime());
-            var status = OccupancyStatus.valueOf(position.status());
-            if (time.getNano() != 0 || (status == OccupancyStatus.CONFIRMED && position.expiresAt() != null)) {
-                throw new IllegalArgumentException("Inconsistent occupancy details");
-            }
-            return new AppointmentOccupancy(position.date(), time, status, position.expiresAt());
-        }).toList();
     }
 
     private static AvailabilityFailure classify(int status, String code) {

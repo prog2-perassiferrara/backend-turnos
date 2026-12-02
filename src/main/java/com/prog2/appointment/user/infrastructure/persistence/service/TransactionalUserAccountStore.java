@@ -9,7 +9,6 @@ import org.springframework.transaction.annotation.Transactional;
 import com.prog2.appointment.user.domain.model.RegistrationData;
 import com.prog2.appointment.user.domain.model.UserAccount;
 import com.prog2.appointment.user.domain.model.UserProfile;
-import com.prog2.appointment.user.infrastructure.persistence.entity.UserAccountEntity;
 import com.prog2.appointment.user.infrastructure.persistence.mapper.UserAccountMapper;
 import com.prog2.appointment.user.infrastructure.persistence.repository.JpaUserAccountRepository;
 
@@ -31,7 +30,7 @@ public class TransactionalUserAccountStore {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW, timeout = 10)
     public void create(RegistrationData data, String passwordHash) {
-        repository.saveAndFlush(new UserAccountEntity(data, passwordHash, clock.instant()));
+        repository.saveAndFlush(mapper.toEntity(data, passwordHash, clock.instant()));
     }
 
     /**
