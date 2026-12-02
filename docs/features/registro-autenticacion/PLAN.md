@@ -61,8 +61,7 @@ AuthenticateUserUseCaseImpl --> UserAccountRepository
 AuthenticateUserUseCaseImpl --> PasswordHasher
 AuthenticateUserUseCaseImpl --> UserTokenIssuer
 JpaUserAccountAdapter ..|> UserAccountRepository
-JpaUserAccountAdapter --> TransactionalUserAccountStore
-TransactionalUserAccountStore --> JpaUserAccountRepository
+JpaUserAccountAdapter --> JpaUserAccountRepository
 SpringPasswordHasherAdapter ..|> PasswordHasher
 NimbusUserTokenIssuerAdapter ..|> UserTokenIssuer
 ```
@@ -75,7 +74,7 @@ actor K as KMP
 participant R as RegistrationController
 participant U as RegisterUserUseCaseImpl
 participant A as JpaUserAccountAdapter
-participant W as TransactionalUserAccountStore
+participant W as JpaUserAccountRepository
 participant D as MySQL
 participant L as AuthenticationController
 participant C as AuthenticateUserUseCaseImpl
@@ -84,10 +83,10 @@ K->>R: POST /api/register
 R->>U: register(datos, password)
 Note over U: Hashing fuera de la transacción
 U->>A: createActiveUser(datos, hash)
-A->>W: create (proxy Spring)
+A->>W: saveAndFlush (proxy Spring Data)
 W->>D: Cuenta, identificadores y autoridades
 D-->>W: Escrituras
-Note over A,W: El proxy confirma antes de volver al adaptador
+Note over A,W: La transacción del repositorio confirma antes de volver al adaptador
 W-->>A: Commit confirmado
 A-->>U: Alta confirmada
 U-->>R: Cuenta creada
@@ -125,7 +124,7 @@ end
 | `user/application/usecases` | Dos implementaciones; validan decisiones de cuenta/permisos, invocan puertos y aplican las vigencias acordadas. | 03-10 |
 | `user/application/exception`, `user/domain/exception` | Rechazo de credenciales en aplicación; conflicto/persistencia y fallos técnicos de puertos en dominio. Sin causas que filtren secretos a respuestas/logs. | 02, 05, 07-09 |
 | `user/infrastructure/persistence/entity|repository|mapper` | `UserAccountEntity`, `JpaUserAccountRepository` y mapper manual. Colecciones JPA de identificadores y autoridades, sin crear entidades/slices adicionales. | 02, 03, 06 |
-| `user/infrastructure/persistence/adapter|service` | `JpaUserAccountAdapter` traduce fallos, incluido commit; `TransactionalUserAccountStore` ejecuta escritura y lectura/mapeo dentro del proxy. | 02, 03, 06, 07 |
+| `user/infrastructure/persistence/adapter` | `JpaUserAccountAdapter` traduce fallos, incluidos conexión y commit, de cada llamada transaccional al repositorio Spring Data. | 02, 03, 06, 07 |
 | `user/infrastructure/security` | `SpringPasswordHasherAdapter` con Argon2id vigente en P-02 y `NimbusUserTokenIssuerAdapter`. | 03, 08-10 |
 | `user/infrastructure/web/controller|dto|mapper|validation` | Dos controladores, entradas específicas, `AuthenticationResponse` con `id_token`, mapper manual y restricción compartida de longitud UTF-8. Sin campos internos asignables. | 01, 04, 05, 07-10 |
 | `user/infrastructure/web` y `user/infrastructure/config` | Handler de errores limitado a esos controladores y `UserConfiguration` para wiring, encoder y parámetros fijos de esta entrega. | 07-10 |
@@ -157,8 +156,8 @@ En ambos DTO, `@PasswordLength` comprueba de 6 a 100 puntos de código Unicode a
 - `user_identifier`: identificador normalizado de hasta 254 caracteres como clave primaria global y FK a la cuenta. `UserAccountEntity` lo administra como colección de valores (`@ElementCollection`), con un conjunto `{login, email}` que elimina coincidencia propia. `user_authority` contiene el conjunto de autoridades con clave `(user_id, authority)`. No necesita clases `IdentifierEntity`/`AuthorityEntity`.
 - Normalizar login/email con `Locale.ROOT` a minúsculas, también al autenticar; comprobar límites después de normalizar. Usar comparación binaria sin plegar acentos (`utf8mb4_0900_bin`) para que la unicidad corresponda a esa regla y no añada equivalencias ajenas a SPEC. No recortar ni normalizar contraseñas. Validación Bean Validation en DTO; idioma omitido → `es`, imagen vacía → ausencia, nombres no blancos de 2 a 50 caracteres. Conservar el patrón de login referenciado en SPEC.
 - La clave única de identificador es la garantía final, no un `exists` seguido de `insert`. Cuenta, conjunto de identificadores y `ROLE_USER` se insertan juntos; conflicto en cualquier inserción revierte todo. También se conservan índices únicos de login/email. Una futura edición de esos campos tendrá que actualizar el conjunto en la misma transacción, pero no se implementa ahora.
-- `TransactionalUserAccountStore.create` público, `@Transactional(REQUIRES_NEW, timeout=10)`, llamado desde el adaptador a través del proxy. La confirmación ocurre antes de volver al adaptador: este puede traducir errores de escritura y commit. Un método propio o un `new` no sustituye ese proxy. Hashing y firma quedan fuera de la transacción.
-- Lectura `@Transactional(readOnly=true)`, con consulta por identificador y carga de autoridades antes de mapear a dominio; sin entidades LAZY después de cerrar la transacción. Mantener `open-in-view=false`.
+- El adaptador no declara `@Transactional`: `saveAndFlush` y las lecturas de Spring Data abren y confirman su propia transacción dentro del `try`, de modo que el adaptador traduce errores de conexión, escritura y commit. Hashing y firma quedan fuera de la transacción.
+- Lectura por identificador con `@EntityGraph` de autoridades, cargadas antes de mapear a dominio; sin entidades LAZY después de cerrar la transacción. Mantener `open-in-view=false`.
 - La migración V2 convive con V1 exclusiva de pruebas. Mantener MySQL/Flyway y `ddl-auto=validate`. No hay cuentas finales existentes que convertir ni acceso a tablas ajenas.
 
 La transacción declarativa y los límites del proxy siguen la [semántica de Spring](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html); la unicidad final la impone [MySQL](https://dev.mysql.com/doc/refman/8.4/en/create-index.html). Una comprobación de tipos de excepciones SQL/JPA en esta frontera traduce fallos técnicos; no selecciona comportamiento de recursos de negocio por `instanceof`.
