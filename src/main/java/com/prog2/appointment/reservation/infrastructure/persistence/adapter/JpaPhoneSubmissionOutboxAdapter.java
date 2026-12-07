@@ -26,7 +26,7 @@ public class JpaPhoneSubmissionOutboxAdapter implements PhoneSubmissionOutbox {
 
     @Override
     public Optional<PhoneSubmission> findLatest(UUID processId) {
-        return phones.findLatest(processId.toString()).map(mapper::toDomain);
+        return phones.findFirstByProcessIdOrderBySequenceIdDesc(processId.toString()).map(mapper::toDomain);
     }
 
     @Override
@@ -38,7 +38,8 @@ public class JpaPhoneSubmissionOutboxAdapter implements PhoneSubmissionOutbox {
 
     @Override
     public List<PhoneSubmission> findUnpublished(Instant now) {
-        return phones.findUnpublished(now).stream().map(mapper::toDomain).toList();
+        return phones.findByPublishedAtIsNullAndClosedAtIsNullAndExpiresAtAfterOrderByOccurredAt(now).stream()
+                .map(mapper::toDomain).toList();
     }
 
     @Override

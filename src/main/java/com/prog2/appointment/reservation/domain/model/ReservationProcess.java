@@ -45,8 +45,13 @@ public record ReservationProcess(
     /** Intención inicial, que se guarda antes de llamar a cátedra. */
     public static ReservationProcess begin(
             StartReservationRequest request, ReservationPatient patient, ProfessionalName professionalName) {
-        return builder().id(request.requestId()).patient(patient).selection(request.selection())
-                .phase(HOLD_PENDING).professionalName(professionalName).build();
+        return builder()
+                        .id(request.requestId())
+                        .patient(patient)
+                        .selection(request.selection())
+                        .phase(HOLD_PENDING)
+                        .professionalName(professionalName)
+                        .build();
     }
 
     public boolean belongsTo(long ownerId) {

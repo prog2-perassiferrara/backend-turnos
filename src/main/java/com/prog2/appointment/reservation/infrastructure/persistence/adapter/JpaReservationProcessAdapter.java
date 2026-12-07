@@ -26,7 +26,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 @RequiredArgsConstructor
 public class JpaReservationProcessAdapter implements ReservationProcessRepository {
-    private static final int RECOVERY_BATCH = 50;
     private final JpaReservationProcessRepository processes;
     private final ReservationPersistenceMapper mapper;
     private final Clock clock;
@@ -38,7 +37,7 @@ public class JpaReservationProcessAdapter implements ReservationProcessRepositor
 
     @Override
     public Optional<ReservationProcess> findPending(long ownerId) {
-        return processes.findPending(ownerId).map(mapper::toDomain);
+        return processes.findByOwnerIdAndClosedAtIsNull(ownerId).map(mapper::toDomain);
     }
 
     @Override
@@ -48,7 +47,7 @@ public class JpaReservationProcessAdapter implements ReservationProcessRepositor
 
     @Override
     public List<ReservationProcess> findStale(Instant before) {
-        return processes.findStale(before, PageRequest.of(0, RECOVERY_BATCH)).stream()
+        return processes.findByClosedAtIsNullAndUpdatedAtLessThanEqualOrderByUpdatedAt(before).stream()
                 .map(mapper::toDomain).toList();
     }
 
@@ -56,7 +55,8 @@ public class JpaReservationProcessAdapter implements ReservationProcessRepositor
     @Transactional(readOnly = true)
     public OwnReservationPage findOwn(long ownerId, int page, int size) {
         var pending = findPending(ownerId).orElse(null);
-        var history = processes.history(ownerId, PageRequest.of(page, size));
+        var history = processes.findByOwnerIdAndClosedAtIsNotNullOrderByAppointmentDateDescStartTimeDescIdAsc(ownerId,
+                PageRequest.of(page, size));
         return new OwnReservationPage(pending,
                 history.getContent().stream().map(mapper::toDomain).toList(), history.getTotalElements());
     }

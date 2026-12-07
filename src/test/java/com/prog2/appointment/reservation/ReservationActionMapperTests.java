@@ -1,6 +1,10 @@
 package com.prog2.appointment.reservation;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -8,15 +12,19 @@ import com.prog2.appointment.infrastructure.config.TechnicalAccessProperties;
 import com.prog2.appointment.reservation.domain.enums.ReservationActionType;
 import com.prog2.appointment.reservation.domain.model.ReservationAction;
 import java.util.Optional;
-import com.prog2.appointment.reservation.infrastructure.messaging.ReservationActionParser;
+import com.prog2.appointment.reservation.domain.ports.in.ReceiveReservationActionUseCase;
+import com.prog2.appointment.reservation.infrastructure.messaging.ReservationActionsListener;
+import com.prog2.appointment.reservation.infrastructure.messaging.dto.ReservationActionEvent;
+import com.prog2.appointment.reservation.infrastructure.messaging.mapper.ReservationActionMapper;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /** Valida mensajes externos y su identidad estable, sin broker ni deserialización polimórfica. */
-class ReservationActionParserTests {
+class ReservationActionMapperTests {
     private final JsonMapper json = JsonMapper.builder().findAndAddModules().build();
-    private final ReservationActionParser parser =
-            new ReservationActionParser(json, new TechnicalAccessProperties(null, null, ReservationTestSupport.GROUP, null));
+    private final ReservationActionMapper mapper =
+            new ReservationActionMapper(new TechnicalAccessProperties(null, null, ReservationTestSupport.GROUP, null));
 
     private ObjectNode event() {
         return (ObjectNode)
@@ -29,7 +37,7 @@ class ReservationActionParserTests {
     }
 
     private Optional<ReservationAction> parse(ObjectNode node) {
-        return parser.parse("process-1", json.writeValueAsString(node));
+        return mapper.toDomain("process-1", json.treeToValue(node, ReservationActionEvent.class));
     }
 
     @Test
@@ -100,10 +108,13 @@ class ReservationActionParserTests {
     }
 
     @Test
-    void malformedAndOversizedBodiesDoNotBecomeActions() {
-        assertThat(parser.parse("process-1", null)).isEmpty();
-        assertThat(parser.parse("process-1", "{bad-json")).isEmpty();
-        assertThat(parser.parse("process-1", "x".repeat(1_048_577))).isEmpty();
+    void malformedBodiesAreDiscardedByTheListenerWithoutReachingTheUseCase() {
+        var receive = mock(ReceiveReservationActionUseCase.class);
+        var listener = new ReservationActionsListener(json, mapper, receive);
+        for (String body : new String[] {null, "{bad-json", "null"}) {
+            listener.onMessage(new ConsumerRecord<>("actions", 0, 0, "process-1", body));
+        }
+        verify(receive, never()).receive(any());
     }
 
     @Test

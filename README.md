@@ -54,8 +54,8 @@ cuenta registrada manualmente, cuya sesión de cátedra administra Catálogo.
 | `KAFKA_CONSUMER_GROUP` | Grupo indicado en `kafkaConsumerGroupId`. |
 | `RESERVATION_KAFKA_ACTIONS_TOPIC` | Topic indicado en `kafkaAppointmentActionsTopic`. |
 | `RESERVATION_KAFKA_PHONE_TOPIC` | Topic indicado en `kafkaAppointmentPhoneTopic`. |
-| `JWT_PRIVATE_KEY_PATH` | Archivo externo PKCS#8 de privada RSA, al menos 2048 bits. En Compose es la ruta del host que se monta dentro del contenedor. |
-| `CORS_ALLOWED_ORIGINS` | Opcional, orígenes web HTTP(S) separados por comas. Vacío por defecto; no admite comodines. Android nativo y llamadas entre backends no requieren un origen web. |
+| `JWT_PRIVATE_KEY_PATH` | Archivo externo PKCS#8 de privada RSA, generada con el comando de abajo. En Compose es la ruta del host que se monta dentro del contenedor. |
+| `CORS_ALLOWED_ORIGINS` | Opcional, orígenes web HTTP(S) separados por comas. Vacío por defecto; listar orígenes concretos, sin `*`. Android nativo y llamadas entre backends no requieren un origen web. |
 | `API_DOCS_ENABLED` | Opcional, `false` por defecto. Habilita OpenAPI y Swagger UI solo para lectura anónima; no amplía el acceso a las APIs de negocio ni cambia la autenticación JWT. |
 | `HTTP_TIMEOUT` | Opcional, conexión y lectura de los pedidos a Catálogo y cátedra, `5s`; total por pedido de `10s`. |
 | `AVAILABILITY_TIME_ZONE` | Opcional, zona de atención; por defecto `America/Argentina/Buenos_Aires`, independiente de la del dispositivo/contenedor. |
@@ -172,8 +172,8 @@ unset MYSQL_ROOT_PASSWORD
 ./mvnw spring-boot:run
 ```
 
-El backend rechaza el arranque con configuración obligatoria ausente o en blanco,
-configuración inválida o base inaccesible. Los diagnósticos identifican el problema
+El backend rechaza el arranque con configuración obligatoria ausente, una clave
+ilegible o la base inaccesible. Los diagnósticos identifican el problema
 sin imprimir contraseñas.
 
 ## OpenAPI y Swagger UI

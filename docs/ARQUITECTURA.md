@@ -174,7 +174,7 @@ en cualquier fase pendiente con hold. Un estado final no se reabre. Solo una res
 | Cátedra no responde | El proceso no cambia y se revisa en la próxima vuelta. |
 | Se pierde la respuesta de la cancelación | Sigue `CONFIRMED`. Puede repetirse, o llegar `AppointmentCancelled`. |
 
-La recuperación revisa hasta 50 pendientes sin cambios durante 30 s. Solo consulta: nunca
+La recuperación revisa todos los pendientes sin cambios durante 30 s. Solo consulta: nunca
 repite un POST. La consulta filtra por paciente, sin fechas, y recorre hasta cinco páginas
 de 100. Si quedan páginas sin leer, no se afirma que la reserva no exista.
 

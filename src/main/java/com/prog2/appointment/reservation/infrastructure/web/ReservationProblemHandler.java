@@ -2,7 +2,6 @@ package com.prog2.appointment.reservation.infrastructure.web;
 
 import java.net.URI;
 import java.util.UUID;
-import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -89,7 +88,6 @@ public final class ReservationProblemHandler {
             body.setProperty("processId", processId.toString());
         }
         return ResponseEntity.status(status)
-                .cacheControl(CacheControl.noStore())
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON)
                 .body(body);
     }

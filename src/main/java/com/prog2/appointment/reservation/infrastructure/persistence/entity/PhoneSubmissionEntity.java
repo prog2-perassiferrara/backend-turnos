@@ -46,4 +46,8 @@ public class PhoneSubmissionEntity {
 
     @Column(name = "closed_at")
     private Instant closedAt;
+
+    /** Orden de llegada que asigna la base; desempata envíos con la misma hora. */
+    @Column(name = "sequence_id", insertable = false, updatable = false)
+    private Long sequenceId;
 }

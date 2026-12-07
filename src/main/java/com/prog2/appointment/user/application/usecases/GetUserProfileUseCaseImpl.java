@@ -11,8 +11,13 @@ import com.prog2.appointment.user.domain.ports.out.UserAccountRepository;
 @Component
 @RequiredArgsConstructor
 public final class GetUserProfileUseCaseImpl implements GetUserProfileUseCase {
-    private final UserAccountRepository accounts;    @Override public Optional<UserProfile> get(long id) {
-        if (id <= 0) { throw new IllegalArgumentException("Invalid account identifier"); }
+    private final UserAccountRepository accounts;
+
+    @Override
+    public Optional<UserProfile> get(long id) {
+        if (id <= 0) {
+            throw new IllegalArgumentException("Invalid account identifier");
+        }
         return accounts.findProfileById(id);
     }
 }

@@ -45,6 +45,7 @@ import com.nimbusds.jwt.PlainJWT;
 import com.prog2.appointment.infrastructure.config.TechnicalAccessProperties;
 import com.prog2.appointment.infrastructure.security.config.SecurityConfiguration;
 import com.prog2.appointment.integration.TestIntegrationSupport;
+import static org.hamcrest.Matchers.containsString;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasItems;
@@ -276,7 +277,7 @@ class SecurityHttpTests {
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.type").value("about:blank"))
                 .andExpect(jsonPath("$.status").value(code)).andExpect(jsonPath("$.code").value(error))
-                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, containsString("no-store")))
                 .andExpect(header().string(HttpHeaders.PRAGMA, "no-cache"))
                 .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
     }

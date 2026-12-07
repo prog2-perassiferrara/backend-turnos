@@ -276,7 +276,7 @@ class ReservationIntegrationTests {
     @Test
     void theHttpContractKeepsItsFieldsAndHidesCentralIdentifiers() throws Exception {
         var response = start(UUID.randomUUID(), "09:00");
-        assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(response.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
         assertThat(body(response).propertyNames()).containsExactlyInAnyOrder("processId", "professionalId", "date",
                 "startTime", "state", "expiresAt", "reasonCode", "phoneRequestId", "requiredField", "canSubmitPhone",
                 "warningCode", "professionalFirstName", "professionalLastName", "cancellation");

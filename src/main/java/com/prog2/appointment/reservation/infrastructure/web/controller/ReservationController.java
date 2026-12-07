@@ -21,7 +21,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import com.prog2.appointment.reservation.domain.ports.in.SubmitReservationPhoneUseCase;
 import com.prog2.appointment.reservation.domain.ports.in.GetReservationProcessUseCase;
 import com.prog2.appointment.reservation.infrastructure.web.dto.SubmitPhoneBody;
-import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -77,14 +76,8 @@ public final class ReservationController {
                                         com.prog2.appointment.reservation.domain.enums.ReservationFailure.INVALID_RESERVATION_PAGE,
                                         null);
                 }
-                return ResponseEntity.ok()
-                                .cacheControl(CacheControl.noStore())
-                                .body(
-                                                mapper.toResponse(
-                                                                list.list(
-                                                                                Long.parseLong(jwt.getSubject()),
-                                                                                selectedPage,
-                                                                                selectedSize)));
+                return ResponseEntity.ok(mapper.toResponse(
+                                list.list(Long.parseLong(jwt.getSubject()), selectedPage, selectedSize)));
         }
 
         /**
@@ -107,7 +100,6 @@ public final class ReservationController {
                         @AuthenticationPrincipal Jwt jwt, @Valid @RequestBody StartReservationBody body) {
                 var result = start.start(Long.parseLong(jwt.getSubject()), mapper.toRequest(body));
                 return ResponseEntity.status(result.replayed() ? HttpStatus.OK : HttpStatus.ACCEPTED)
-                                .cacheControl(CacheControl.noStore())
                                 .body(mapper.toResponse(result.process()));
         }
 
@@ -135,7 +127,6 @@ public final class ReservationController {
                                 processId,
                                 mapper.toRequest(body));
                 return ResponseEntity.status(result.replayed() ? HttpStatus.OK : HttpStatus.ACCEPTED)
-                                .cacheControl(CacheControl.noStore())
                                 .body(mapper.toResponse(result.status()));
         }
 
@@ -155,9 +146,7 @@ public final class ReservationController {
         @GetMapping(path = "/api/reservation-processes/{processId}", produces = MediaType.APPLICATION_JSON_VALUE)
         public ResponseEntity<ReservationProcessResponse> get(
                         @AuthenticationPrincipal Jwt jwt, @PathVariable UUID processId) {
-                return ResponseEntity.ok()
-                                .cacheControl(CacheControl.noStore())
-                                .body(mapper.toResponse(get.get(Long.parseLong(jwt.getSubject()), processId)));
+                return ResponseEntity.ok(mapper.toResponse(get.get(Long.parseLong(jwt.getSubject()), processId)));
         }
 
         /**
@@ -175,7 +164,6 @@ public final class ReservationController {
         @PostMapping(path = "/api/reservation-processes/{processId}/cancel", produces = MediaType.APPLICATION_JSON_VALUE)
         public ResponseEntity<ReservationProcessResponse> cancel(@AuthenticationPrincipal Jwt jwt,
                         @PathVariable UUID processId) {
-                return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                                .body(mapper.toResponse(cancel.cancel(Long.parseLong(jwt.getSubject()), processId)));
+                return ResponseEntity.ok(mapper.toResponse(cancel.cancel(Long.parseLong(jwt.getSubject()), processId)));
         }
 }

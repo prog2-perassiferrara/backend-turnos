@@ -2,7 +2,6 @@ package com.prog2.appointment.availability.infrastructure.web;
 
 import java.net.URI;
 import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -53,7 +52,7 @@ public final class AvailabilityProblemHandler {
         problem.setType(URI.create("about:blank"));
         problem.setProperty("code", code);
         problem.setInstance(URI.create(request.getRequestURI()));
-        return ResponseEntity.status(status).cacheControl(CacheControl.noStore())
+        return ResponseEntity.status(status)
                 .contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem);
     }
 }
