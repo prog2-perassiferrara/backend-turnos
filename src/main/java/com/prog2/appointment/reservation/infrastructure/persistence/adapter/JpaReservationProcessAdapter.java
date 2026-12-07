@@ -26,7 +26,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 @RequiredArgsConstructor
 public class JpaReservationProcessAdapter implements ReservationProcessRepository {
-    private static final int RECOVERY_BATCH = 50;
     private final JpaReservationProcessRepository processes;
     private final ReservationPersistenceMapper mapper;
     private final Clock clock;
@@ -48,7 +47,7 @@ public class JpaReservationProcessAdapter implements ReservationProcessRepositor
 
     @Override
     public List<ReservationProcess> findStale(Instant before) {
-        return processes.findStale(before, PageRequest.of(0, RECOVERY_BATCH)).stream()
+        return processes.findStale(before).stream()
                 .map(mapper::toDomain).toList();
     }
 

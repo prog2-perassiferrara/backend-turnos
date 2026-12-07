@@ -18,7 +18,7 @@ public interface JpaReservationProcessRepository extends JpaRepository<Reservati
 
     @Query("select p from ReservationProcessEntity p where p.closedAt is null and p.updatedAt <= :before"
             + " order by p.updatedAt")
-    List<ReservationProcessEntity> findStale(Instant before, Pageable page);
+    List<ReservationProcessEntity> findStale(Instant before);
 
     @Query("select p from ReservationProcessEntity p where p.ownerId = :ownerId and p.closedAt is not null"
             + " order by p.appointmentDate desc, p.startTime desc, p.id")
