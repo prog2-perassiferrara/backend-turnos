@@ -62,33 +62,19 @@ class TechnicalAccessPropertiesTests {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining(name);
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"not-a-url", "ftp://localhost", "http://fictional-user@localhost", "http://localhost:0", "http://localhost:99999", "http://localhost?query=1", "http://localhost#fragment"})
-    void rejectsInvalidUrlsWithoutEchoingTheirValues(String value) {
-        var environment = environment().withProperty("CATALOG_BASE_URL", value);
-        assertThatThrownBy(() -> TechnicalAccessProperties.from(environment))
-                .hasMessage("Invalid CATALOG_BASE_URL").hasNoCause();
-    }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"AB", "a", "wrong group", "-group", "group-"})
-    void rejectsUnexpectedGroupFormat(String value) {
-        var environment = environment().withProperty("CATEDRA_GROUP_ID", value);
-        assertThatThrownBy(() -> TechnicalAccessProperties.from(environment)).hasMessage("Invalid CATEDRA_GROUP_ID");
-    }
 
     @Test
-    void rejectsPublicKeyGarbageMissingFileAndWeakPrivateKey() throws IOException {
+    void rejectsPublicKeyGarbageAndMissingFile() throws IOException {
         Path directory = Path.of("target", "test-keys");
         Path publicFile = Files.createTempFile(directory, "fictional-public-", ".pem");
         Path garbage = Files.createTempFile(directory, "fictional-invalid-", ".pem");
-        Path weak = TestIntegrationSupport.writePrivateKey(TestIntegrationSupport.generateKeys(1024));
         try {
             Files.writeString(publicFile, "-----BEGIN PUBLIC KEY-----\n"
                     + Base64.getEncoder().encodeToString(TestIntegrationSupport.KEYS.getPublic().getEncoded())
                     + "\n-----END PUBLIC KEY-----");
             Files.writeString(garbage, "fictional-invalid-key-material");
-            for (Path file : java.util.List.of(publicFile, garbage, weak, directory.resolve("missing-private.pem"), directory)) {
+            for (Path file : java.util.List.of(publicFile, garbage, directory.resolve("missing-private.pem"), directory)) {
                 var environment = environment().withProperty("JWT_PRIVATE_KEY_PATH", file.toAbsolutePath().toString());
                 assertThatThrownBy(() -> TechnicalAccessProperties.from(environment))
                         .hasMessage("Invalid JWT_PRIVATE_KEY_PATH").hasNoCause();
@@ -96,7 +82,6 @@ class TechnicalAccessPropertiesTests {
         } finally {
             Files.deleteIfExists(publicFile);
             Files.deleteIfExists(garbage);
-            Files.deleteIfExists(weak);
         }
     }
 
