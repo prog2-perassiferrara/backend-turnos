@@ -8,7 +8,6 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import static com.prog2.appointment.infrastructure.config.OpenApiConfiguration.PROBLEM_SCHEMA;
 import jakarta.validation.Valid;
-import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -43,6 +42,6 @@ public final class RegistrationController {
         @PostMapping("/api/register")
         public ResponseEntity<Void> register(@Valid @RequestBody RegistrationRequest request) {
                 registration.register(mapper.toDomain(request), request.password());
-                return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).build();
+                return ResponseEntity.status(HttpStatus.CREATED).build();
         }
 }

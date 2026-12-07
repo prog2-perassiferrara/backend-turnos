@@ -712,6 +712,6 @@ class UserHttpTests {
 
     private static void assertNoSessionAndNoCache(HttpResponse<String> response) {
         assertThat(response.headers().allValues("Set-Cookie")).isEmpty();
-        assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(response.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
     }
 }

@@ -10,7 +10,6 @@ import static com.prog2.appointment.infrastructure.config.OpenApiConfiguration.P
 import static com.prog2.appointment.infrastructure.config.OpenApiConfiguration.UNAUTHORIZED_RESPONSE;
 import java.time.LocalDate;
 import org.springframework.format.annotation.DateTimeFormat;
-import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -47,7 +46,6 @@ public final class AvailabilityController {
     @GetMapping(path = "/api/appointment-availability", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<AvailabilityResponse> get(@RequestParam("professionalId") long professionalId,
             @RequestParam("date") @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(mapper.toResponse(availability.get(professionalId, date)));
+        return ResponseEntity.ok(mapper.toResponse(availability.get(professionalId, date)));
     }
 }

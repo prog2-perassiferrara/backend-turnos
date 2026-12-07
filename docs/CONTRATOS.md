@@ -99,7 +99,7 @@ configurable. No certifica frescura central ni importa reservas sin asociación 
 
 ### Errores
 
-Las respuestas de usuario/reservas usan `Cache-Control: no-store`. Errores con
+Spring Security agrega a todas las respuestas `Cache-Control` con `no-store`. Errores con
 `application/problem+json`, `status`, `title`, `code`, `instance`; leer HTTP/`code`,
 no `detail`. Validación de usuario añade nombres/códigos de campos, nunca valores.
 El problema de inicio puede incluir el `processId` propio.

@@ -49,8 +49,6 @@ public final class SecurityProblemHandler implements AuthenticationEntryPoint, A
         problem.setProperty("code", code);
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        response.setHeader(HttpHeaders.PRAGMA, "no-cache");
         mapper.writeValue(response.getOutputStream(), problem);
     }
 }

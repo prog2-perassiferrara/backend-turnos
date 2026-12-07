@@ -146,7 +146,7 @@ class AvailabilityHttpTests {
                                 {"professionalId":15,"date":"2026-11-02","timeZone":"America/Argentina/Buenos_Aires",
                                  "availableStartTimes":["10:00:00","10:30:00"]}
                                 """));
-        assertThat(response.headers().firstValue("Cache-Control")).contains("no-store");
+        assertThat(response.headers().firstValue("Cache-Control").orElseThrow()).contains("no-store");
         assertThat(response.headers().firstValue("Set-Cookie")).isEmpty();
         assertThat(PROVIDERS.agendaCalls).hasValue(1);
         assertThat(PROVIDERS.occupancyCalls).hasValue(1);

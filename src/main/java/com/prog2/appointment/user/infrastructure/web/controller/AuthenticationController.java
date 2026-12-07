@@ -8,7 +8,6 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import static com.prog2.appointment.infrastructure.config.OpenApiConfiguration.PROBLEM_SCHEMA;
 import jakarta.validation.Valid;
-import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -46,7 +45,7 @@ public final class AuthenticationController {
         public ResponseEntity<AuthenticationResponse> authenticate(
                         @Valid @RequestBody AuthenticationRequest request) {
                 var token = authentication.authenticate(request.username(), request.password(), request.rememberMe());
-                return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                return ResponseEntity.ok()
                                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token.value())
                                 .body(mapper.toResponse(token));
         }
