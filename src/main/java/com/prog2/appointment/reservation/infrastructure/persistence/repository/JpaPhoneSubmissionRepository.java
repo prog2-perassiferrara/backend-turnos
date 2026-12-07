@@ -10,13 +10,9 @@ import org.springframework.data.jpa.repository.Query;
 
 /** Consultas del outbox. */
 public interface JpaPhoneSubmissionRepository extends JpaRepository<PhoneSubmissionEntity, String> {
-    @Query(value = "SELECT * FROM reservation_phone_submission WHERE process_id = :processId"
-            + " ORDER BY sequence_id DESC LIMIT 1", nativeQuery = true)
-    Optional<PhoneSubmissionEntity> findLatest(String processId);
+    Optional<PhoneSubmissionEntity> findFirstByProcessIdOrderBySequenceIdDesc(String processId);
 
-    @Query("select p from PhoneSubmissionEntity p where p.publishedAt is null and p.closedAt is null"
-            + " and p.expiresAt > :now order by p.occurredAt")
-    List<PhoneSubmissionEntity> findUnpublished(Instant now);
+    List<PhoneSubmissionEntity> findByPublishedAtIsNullAndClosedAtIsNullAndExpiresAtAfterOrderByOccurredAt(Instant now);
 
     @Modifying
     @Query("update PhoneSubmissionEntity p set p.closedAt = :now"

@@ -82,6 +82,6 @@ public class ReservationPersistenceMapper {
     public PhoneSubmissionEntity toEntity(PhoneSubmission phone) {
         return new PhoneSubmissionEntity(phone.id().toString(), phone.processId().toString(),
                 phone.centralProcessId(), phone.holdId(), phone.requestEventId(), phone.phoneNumber(),
-                phone.occurredAt(), phone.expiresAt(), null, null);
+                phone.occurredAt(), phone.expiresAt(), null, null, null);
     }
 }
